@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation';
 import Logo from './Logo';
 import { pageTitleFor } from '@/lib/nav';
 import { usePrimaryAction } from './shell/PrimaryAction';
+import { useCommandPalette } from './CommandPalette';
+import { SearchIcon } from './NavIcons';
 
 /* The phone top bar (below md): the logo, the open page's name and the page's one
    primary action — the `<HeaderAction primary>` the page registered, which hides
@@ -13,6 +15,7 @@ import { usePrimaryAction } from './shell/PrimaryAction';
 export default function PhoneTopBar() {
   const pathname = usePathname();
   const action = usePrimaryAction();
+  const palette = useCommandPalette();
   const title = pageTitleFor(pathname);
 
   const text = action
@@ -34,6 +37,13 @@ export default function PhoneTopBar() {
       <p className="flex-1 min-w-0 truncate text-[17px] font-bold tracking-tight" style={{ color: 'var(--color-text-primary)' }} data-testid="phone-title">
         {title}
       </p>
+      {palette && (
+        <button type="button" onClick={palette.open} aria-label="Search" title="Search" data-testid="phone-search"
+          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer"
+          style={{ color: 'var(--color-text-secondary)', background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
+          <SearchIcon size={20} />
+        </button>
+      )}
       {action && (action.href
         ? (
           <Link href={action.href} className={cls} aria-label={a11y} title={a11y} data-testid="phone-primary">

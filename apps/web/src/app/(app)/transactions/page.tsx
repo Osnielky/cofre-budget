@@ -9,6 +9,7 @@ import { Stagger, StaggerItem } from '@/components/motion/stagger';
 import PageHeader, { HeaderAction } from '@/components/PageHeader';
 import PeriodPicker from '@/components/PeriodPicker';
 import { normalizePeriod, resolvePeriod, thisMonth, type Period } from '@/lib/period';
+import { useShellAction } from '@/hooks/useShellAction';
 import { useApi } from '@/hooks/useApi';
 
 const EMPTY_LIST: never[] = [];
@@ -247,6 +248,16 @@ export default function TransactionsPage() {
   const [showManualTx, setShowManualTx]   = useState(false);
   const [manualTxSaving, setManualTxSaving] = useState(false);
   const [manualTxError, setManualTxError] = useState('');
+  /* The command palette and the n key (components/CommandPalette.tsx): open the
+     form, or filter to an account / category, or search a merchant across the
+     year so the rows are there whatever month is open. */
+  useShellAction(['new-transaction', 'transactions-filter'], (a) => {
+    if (a.type === 'new-transaction') { setManualTxError(''); setShowManualTx(true); return; }
+    if (a.type !== 'transactions-filter') return;
+    if (a.account) setAccountFilter(a.account);
+    if (a.category) setCategoryFilter(a.category);
+    if (a.search !== undefined) { setSearch(a.search); setPeriod({ kind: 'preset', preset: 'ytd' }); }
+  });
   const [manualAccOpen, setManualAccOpen] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
   const EMPTY_MANUAL_TX = { name: '', amountStr: '', sign: '-' as '+' | '-', date: today, bankAccountId: '', categoryId: '', debtId: '', note: '', projectId: '', projectCategoryId: '' };

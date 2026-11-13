@@ -9,7 +9,8 @@ import Avatar from './Avatar';
 import { useUser } from './UserProvider';
 import { useLogout } from '@/hooks/useLogout';
 import { NAV_GROUPS, isNavActive } from '@/lib/nav';
-import { NAV_ICONS, AdminIcon, LifeBuoyIcon, SettingsIcon, SignOutIcon } from './NavIcons';
+import { NAV_ICONS, AdminIcon, LifeBuoyIcon, SearchIcon, SettingsIcon, SignOutIcon } from './NavIcons';
+import { useCommandPalette } from './CommandPalette';
 
 /* Loaded on first click only: the modal pulls in html-to-image, which no other page needs. */
 const ReportProblemModal = dynamic(() => import('./support/ReportProblemModal'), { ssr: false });
@@ -25,6 +26,7 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { user } = useUser();
   const { logout, loggingOut } = useLogout();
+  const palette = useCommandPalette();
   const [reporting, setReporting] = useState(false);
 
   const displayName = user?.name || user?.email?.split('@')[0] || '…';
@@ -77,6 +79,18 @@ export default function Sidebar() {
       {/* ── Nav: three groups by job. Headings at lg; the rail separates the groups
           with a hairline. Scrolls on its own when a short window cannot hold every row. ── */}
       <nav className="flex flex-col px-2.5 lg:px-4 flex-1 min-h-0 overflow-y-auto pt-1" aria-label="Pages">
+        {/* Search opens the command palette (⌘K); on the rail it is the magnifier alone. */}
+        {palette && (
+          <button type="button" onClick={palette.open} title={`Search (${palette.modKey} K)`} data-testid="sidebar-search"
+            className={`w-full ${rowCls} cursor-pointer mb-1`} style={rowStyle(false)} onMouseEnter={hoverOn(false)} onMouseLeave={hoverOff(false)}>
+            <span style={{ color: 'var(--color-text-muted)' }}><SearchIcon /></span>
+            <span className="hidden lg:inline flex-1 text-left">Search</span>
+            <kbd className="hidden lg:inline-flex items-center h-5 px-1.5 rounded-md text-fine font-semibold"
+              style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-muted)', fontFamily: 'inherit' }}>
+              {palette.modKey} K
+            </kbd>
+          </button>
+        )}
         {NAV_GROUPS.map((group, gi) => (
           <div key={group.id} className="flex flex-col gap-1" role="group" aria-labelledby={`nav-group-${group.id}`}>
             <p id={`nav-group-${group.id}`} className={`hidden lg:block text-fine font-semibold uppercase pl-3 mb-1 ${gi === 0 ? 'mt-1' : 'mt-2.5'}`}

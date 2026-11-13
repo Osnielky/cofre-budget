@@ -8,6 +8,7 @@ import UpcomingPaymentsCard from './components/UpcomingPaymentsCard';
 import AddLoanModal from './components/AddLoanModal';
 import RecordPaymentModal from './components/RecordPaymentModal';
 import type { Debt } from './types';
+import { useShellAction } from '@/hooks/useShellAction';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
@@ -18,6 +19,7 @@ export default function DebtsPage() {
   const [loading, setLoading] = useState(true);
   const [showAddLoan, setShowAddLoan] = useState(false);
   const [showRecordPayment, setShowRecordPayment] = useState(false);
+  useShellAction(['record-payment'], () => setShowRecordPayment(true));
   const [toast, setToast] = useState('');
 
   const load = useCallback(() => {

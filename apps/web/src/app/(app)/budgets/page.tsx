@@ -26,6 +26,7 @@ import BudgetRowDetail from '@/components/budgets/BudgetRowDetail';
 import { Icon } from '@/components/budgets/ui';
 import PageHeader, { HeaderAction } from '@/components/PageHeader';
 import PeriodPicker from '@/components/PeriodPicker';
+import { useShellAction } from '@/hooks/useShellAction';
 
 function lastDayLabel(m: string) {
   const [y, mo] = m.split('-').map(Number);
@@ -44,6 +45,7 @@ export default function BudgetsPage() {
   const [revealKey, setRevealKey] = useState<string | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [formReq, setFormReq] = useState<BudgetFormRequest | null>(null);
+  useShellAction(['new-budget'], () => setFormReq({ kind: 'expense', editing: null }));
   const [importOpen, setImportOpen] = useState(false);
   const [setAllOpen, setSetAllOpen] = useState(false);
   const [pending, setPending] = useState<{ kind: 'month'; month: string } | { kind: 'nav'; href: string } | null>(null);

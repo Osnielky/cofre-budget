@@ -793,3 +793,16 @@ body::before {
 .skel-ink { color: color-mix(in srgb, var(--color-text-muted) 26%, transparent); animation: skel-breathe 1.6s ease-in-out infinite; }
 @keyframes skel-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .skel, .skel-ink { animation: none; } }
+
+/* ── Command palette (cmdk; components/CommandPalette.tsx) ──
+   cmdk renders bare elements with data attributes; this is their one style. */
+[cmdk-overlay] { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+[cmdk-dialog] { background: var(--popover-bg); border: 1px solid var(--color-border); box-shadow: var(--glass-shadow); }
+[cmdk-item] { cursor: pointer; }
+[cmdk-item][data-selected="true"] { background: var(--nav-active-bg); color: var(--nav-active-fg, var(--color-text-primary)); }
+[cmdk-item][data-disabled="true"] { opacity: 0.4; cursor: default; }
+.palette-group + .palette-group { margin-top: 0.375rem; }
+.palette-group [cmdk-group-heading] {
+  padding: 0.375rem 0.75rem 0.25rem; font-size: var(--text-fine); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--color-text-muted);
+}

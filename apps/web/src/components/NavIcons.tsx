@@ -70,6 +70,10 @@ export function LifeBuoyIcon({ size = 18 }: IconProps) {
   );
 }
 
+export function SearchIcon({ size = 19 }: IconProps) {
+  return <svg {...svgProps(size)} strokeWidth={1.7}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>;
+}
+
 export function MoreIcon({ size = 19 }: IconProps) {
   return <svg {...svgProps(size)}><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" /></svg>;
 }
