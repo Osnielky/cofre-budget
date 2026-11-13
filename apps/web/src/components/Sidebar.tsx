@@ -2,18 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import dynamic from 'next/dynamic';
-import { useState } from 'react';
 import Logo from './Logo';
-import Avatar from './Avatar';
+import UserMenu from './UserMenu';
 import { useUser } from './UserProvider';
-import { useLogout } from '@/hooks/useLogout';
 import { NAV_GROUPS, isNavActive } from '@/lib/nav';
-import { NAV_ICONS, AdminIcon, LifeBuoyIcon, SearchIcon, SettingsIcon, SignOutIcon } from './NavIcons';
+import { NAV_ICONS, AdminIcon, SearchIcon, SettingsIcon } from './NavIcons';
 import { useCommandPalette } from './CommandPalette';
-
-/* Loaded on first click only: the modal pulls in html-to-image, which no other page needs. */
-const ReportProblemModal = dynamic(() => import('./support/ReportProblemModal'), { ssr: false });
 
 /* The sidebar, from md up. Two widths: a 76px icon rail on tablets (md–lg) so
    content keeps most of the screen, and the full 256px column from lg. Labels,
@@ -21,15 +15,13 @@ const ReportProblemModal = dynamic(() => import('./support/ReportProblemModal'),
    icons with title tooltips and a hairline between the groups. Below md the
    shell shows PhoneTopBar and PhoneTabBar instead (app/(app)/layout.tsx).
 
-   The pages come from lib/nav.ts (Overview · Money · Wealth); NavIcons draws them. */
+   The pages come from lib/nav.ts (Overview · Money · Wealth); NavIcons draws them.
+   The nav lists pages only: what belongs to the person (upgrade, Report a
+   problem, sign out) is in the user block's menu (UserMenu.tsx). */
 export default function Sidebar() {
   const pathname = usePathname();
   const { user } = useUser();
-  const { logout, loggingOut } = useLogout();
   const palette = useCommandPalette();
-  const [reporting, setReporting] = useState(false);
-
-  const displayName = user?.name || user?.email?.split('@')[0] || '…';
 
   const rowCls = 'flex items-center justify-center lg:justify-start gap-3.5 px-0 lg:px-3.5 py-2 rounded-xl text-[15px] transition-all relative';
   const rowStyle = (active: boolean) => ({
@@ -46,7 +38,7 @@ export default function Sidebar() {
   );
 
   return (
-    <aside className="hidden md:flex w-[76px] lg:w-64 shrink-0 flex-col" style={{
+    <aside className="hidden md:flex w-[76px] lg:w-64 shrink-0 flex-col relative z-40" style={{
       background: 'var(--color-surface)',
       backdropFilter: 'var(--glass-blur)',
       WebkitBackdropFilter: 'var(--glass-blur)',
@@ -131,12 +123,6 @@ export default function Sidebar() {
             </Link>
           );
         })()}
-        <button type="button" onClick={() => setReporting(true)} title="Report a problem"
-          className={`w-full ${rowCls} cursor-pointer`} style={rowStyle(false)} onMouseEnter={hoverOn(false)} onMouseLeave={hoverOff(false)}>
-          <span style={{ color: 'var(--color-text-muted)' }}><LifeBuoyIcon /></span>
-          <span className="hidden lg:inline">Report a problem</span>
-        </button>
-        {reporting && <ReportProblemModal onClose={() => setReporting(false)} />}
         {(() => {
           const active = isNavActive(pathname, '/settings');
           return (
@@ -150,60 +136,8 @@ export default function Sidebar() {
         })()}
       </div>
 
-      {/* ── User block ── */}
-      <div className="mx-2 lg:mx-3 mb-3 p-2 lg:p-3 rounded-2xl flex flex-col lg:flex-row items-center gap-2 lg:gap-2.5"
-        style={{ background: 'var(--color-elevated)', border: 'var(--glass-border)' }}
-        title={user?.email ?? undefined}>
-        <Avatar name={user?.name} email={user?.email} src={user?.avatarUrl} size={32} rounded={12} />
-        <div className="flex-1 min-w-0 hidden lg:block">
-          <div className="flex items-center gap-1.5">
-            <p className="text-xs font-semibold truncate leading-tight" style={{ color: 'var(--color-text-primary)' }}>
-              {displayName}
-            </p>
-            {user && (
-              <span className="text-fine font-bold px-1.5 py-0.5 rounded-md shrink-0"
-                style={user.plan !== 'free'
-                  ? { background: 'color-mix(in srgb, var(--color-primary) 16%, transparent)', color: 'var(--color-primary)' }
-                  : { background: 'color-mix(in srgb, var(--color-text-muted) 16%, transparent)', color: 'var(--color-text-muted)' }}>
-                {user.plan === 'elite' ? 'Elite' : user.plan === 'pro' ? 'Pro' : 'Basic'}
-              </span>
-            )}
-          </div>
-          {user?.email && !user.isDemo && (
-            <p className="text-fine truncate leading-tight" style={{ color: 'var(--color-text-muted)' }}>
-              {user.email}
-            </p>
-          )}
-          {user?.isDemo && (
-            <p className="text-fine truncate leading-tight" style={{ color: 'var(--color-text-muted)' }}>
-              Demo sandbox
-            </p>
-          )}
-          {user && !user.isDemo && user.plan === 'free' && (
-            <Link href="/settings?tab=billing" className="text-fine font-semibold leading-tight hover:underline"
-              style={{ color: 'var(--color-primary)' }}>
-              Upgrade to Pro
-            </Link>
-          )}
-          {user && !user.isDemo && user.plan === 'pro' && (
-            <Link href="/settings?tab=billing" className="text-fine font-semibold leading-tight hover:underline"
-              style={{ color: 'var(--color-primary)' }}>
-              Upgrade to Elite
-            </Link>
-          )}
-          {user?.isDemo && (
-            <Link href="/signup" className="text-fine font-semibold leading-tight hover:underline"
-              style={{ color: 'var(--color-primary)' }}>
-              Create your own account
-            </Link>
-          )}
-        </div>
-        <button onClick={logout} disabled={loggingOut} title={user?.isDemo ? 'Leave demo' : 'Sign out'} aria-label={user?.isDemo ? 'Leave demo' : 'Sign out'}
-          className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-red-500/20 shrink-0 disabled:opacity-40"
-          style={{ color: 'var(--color-text-muted)' }}>
-          {loggingOut ? <span className="text-fine">…</span> : <SignOutIcon />}
-        </button>
-      </div>
+      {/* ── User block: avatar, name and plan; opens the account menu ── */}
+      <UserMenu />
 
     </aside>
   );
