@@ -33,7 +33,8 @@ import { InsightsPanel, SubscriptionStore } from './InsightsPanel';
 import { buildRecurringMap, normalize } from './recurring';
 import { followedAccountFor } from '@/lib/projects/followed';
 import { pickProjectSuggestion } from '@/lib/transactions/suggestions';
-import { groupTransactions, GROUP_BY_OPTIONS, type GroupBy, type GroupKind } from '@/lib/transactions/grouping';
+import { groupTransactions, isGroupBy, DEFAULT_GROUP_BY, GROUP_BY_OPTIONS, type GroupBy, type GroupKind } from '@/lib/transactions/grouping';
+import Sheet from '@/components/motion/Sheet';
 import { splitTrades, summarizeTrades } from '@/lib/transactions/trades';
 import { openPropAccount } from '@/lib/projects/trading';
 import { isClosed, closureKind, selectableProjects } from '@/lib/projects/closure';
@@ -123,9 +124,10 @@ type Filter    = 'all' | 'uncategorized' | 'expense' | 'income' | 'recurring' | 
 /* Non-bank group accents. Hex (not CSS vars) because the group header appends
    alpha suffixes to the colour, exactly as it does with a bank account's colour. */
 const GROUP_COLORS: Record<Exclude<GroupKind, 'bank'>, string> = {
-  income: '#22C55E', expense: '#F97316', other: '#38BDF8', recurring: '#A855F7', 'one-time': '#64748B',
+  day: '#7C8BA1', income: '#22C55E', expense: '#F97316', other: '#38BDF8', recurring: '#A855F7', 'one-time': '#64748B',
 };
 const GROUP_ICONS: Record<Exclude<GroupKind, 'bank'>, string> = {
+  day: 'M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4',
   income: 'M12 19V5 M5 12l7-7 7 7',
   expense: 'M12 5v14 M19 12l-7 7-7-7',
   other: 'M7 7h13l-3-3 M17 17H4l3 3',
@@ -191,13 +193,24 @@ export default function TransactionsPage() {
   const [loading, setLoading]           = useState(true);
   const [syncing, setSyncing]           = useState(false);
   const [filter, setFilter]             = useState<Filter>('all');
-  const [groupBy, setGroupByState]      = useState<GroupBy>('bank');
+  const [groupBy, setGroupByState]      = useState<GroupBy>(DEFAULT_GROUP_BY);
   useEffect(() => {
     try {
       const saved = localStorage.getItem('cofre:txGroupBy');
-      if (saved === 'bank' || saved === 'flow' || saved === 'recurring') setGroupByState(saved);
+      if (isGroupBy(saved)) setGroupByState(saved);
     } catch { /* storage unavailable — keep the default */ }
   }, []);
+  /* The Financial Intelligence column (xl only) is a toggle in the header that remembers
+     its state; closed by default (2026-11-14) so the ledger has the width. While it is
+     closed a picked row opens in the bottom sheet, as below xl. */
+  const [insightsOpen, setInsightsOpenState] = useState(false);
+  useEffect(() => {
+    try { if (localStorage.getItem('cofre:txInsights') === 'open') setInsightsOpenState(true); } catch { /* keep closed */ }
+  }, []);
+  function setInsightsOpen(open: boolean) {
+    setInsightsOpenState(open);
+    try { localStorage.setItem('cofre:txInsights', open ? 'open' : 'closed'); } catch { /* ignore */ }
+  }
   function setGroupBy(g: GroupBy) {
     setGroupByState(g);
     try { localStorage.setItem('cofre:txGroupBy', g); } catch { /* ignore */ }
@@ -210,6 +223,7 @@ export default function TransactionsPage() {
      "Filters" button beside the search box; the badge counts the non-default ones. */
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersBadge = (sortMode !== 'date-desc' ? 1 : 0) + (accountFilter !== 'all' ? 1 : 0) + (categoryFilter !== 'all' ? 1 : 0);
+  const sheetBadge = narrow ? filtersBadge : (sortMode !== 'date-desc' ? 1 : 0) + (groupBy !== DEFAULT_GROUP_BY ? 1 : 0);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [pickerPos, setPickerPos]       = useState<PickerPos | null>(null);
   const [updatingId, setUpdatingId]     = useState<string | null>(null);
@@ -1008,23 +1022,28 @@ export default function TransactionsPage() {
     setSelectedTx((prev) => prev?.id === txId ? { ...prev, note } : prev);
   }
 
-  /* The sort / account / category selects, rendered once in the desktop filter row
-     (`phone` false: compact, prefixed labels) and once in the phone Filters sheet
-     (`phone` true: full-width, labelled by a caption so the options stay short). */
+  /* The account / category selects, rendered once in the desktop filter row (`phone`
+     false: compact, prefixed labels) and once in the phone sheet (`phone` true:
+     full-width, labelled by a caption so the options stay short). Sort is in the
+     sheet at every width (`sortSelect`). */
+  const selectCls = (phone: boolean) => phone
+    ? 'w-full px-3 py-2.5 text-sm font-medium rounded-xl outline-none cursor-pointer truncate'
+    : 'px-3 py-2 text-xs font-semibold rounded-xl outline-none cursor-pointer truncate';
+  const selectStyle = (phone: boolean) => ({ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: phone ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' });
+  const sortSelect = (
+    <select value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
+      aria-label="Sort transactions" className={selectCls(true)} style={selectStyle(true)} data-testid="tx-sort">
+      <option value="date-desc">Newest first</option>
+      <option value="date-asc">Oldest first</option>
+      <option value="amount-desc">Amount: high → low</option>
+      <option value="amount-asc">Amount: low → high</option>
+    </select>
+  );
   const filterSelects = (phone: boolean) => {
-    const cls = phone
-      ? 'w-full px-3 py-2.5 text-sm font-medium rounded-xl outline-none cursor-pointer truncate'
-      : 'px-3 py-2 text-xs font-semibold rounded-xl outline-none cursor-pointer truncate';
-    const style = { background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: phone ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' };
+    const cls = selectCls(phone);
+    const style = selectStyle(phone);
     return (
       <>
-        <select value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
-          aria-label="Sort transactions" className={cls} style={style}>
-          <option value="date-desc">{phone ? 'Newest first' : 'Sort: Date (newest)'}</option>
-          <option value="date-asc">{phone ? 'Oldest first' : 'Sort: Date (oldest)'}</option>
-          <option value="amount-desc">{phone ? 'Amount: high → low' : 'Sort: Amount (high → low)'}</option>
-          <option value="amount-asc">{phone ? 'Amount: low → high' : 'Sort: Amount (low → high)'}</option>
-        </select>
         <select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}
           aria-label="Filter by account" className={`${cls} ${phone ? '' : 'max-w-52'}`} style={style}>
           <option value="all">{phone ? 'All accounts' : 'Account: All accounts'}</option>
@@ -1056,6 +1075,12 @@ export default function TransactionsPage() {
         <PageHeader sticky="md" title="Transactions" subtitle="Track, review and organize your money" phoneSubtitle={false}
           period={<PeriodPicker mode="range" max={null} value={period} onChange={setPeriod} />}
           actions={<>
+              {/* Financial Intelligence column — a remembered toggle, xl only */}
+              {/* The wrapper hides it below xl: HeaderAction's own inline-flex would win over a hidden class */}
+              <span className="hidden xl:contents">
+                <HeaderAction onClick={() => setInsightsOpen(!insightsOpen)} label={insightsOpen ? 'Hide insights' : 'Insights'} icon={<SparkIcon />}
+                  aria-expanded={insightsOpen} title={insightsOpen ? 'Hide the Financial Intelligence column' : 'Show the Financial Intelligence column'} />
+              </span>
               {/* New manual transaction — the page's primary action (the phone top bar shows it below md) */}
               <HeaderAction primary onClick={() => { setManualTxError(''); setShowManualTx(true); }} label="New" icon={<PlusIcon />} />
               {/* Import CSV (icon-only on phones) */}
@@ -1298,8 +1323,10 @@ export default function TransactionsPage() {
           />
 
           {/* ── Search + filters ── */}
-          {/* Phones: search + a "Filters" button (opens the bottom sheet with sort / account /
-              category / group-by). From sm the three selects sit on the same wrapping row. */}
+          {/* Phones: search + a "Filters" button (opens the sheet with sort / account / category /
+              group-by). From sm the account and category selects sit on the row and the same
+              button, "Sort & group", opens the sheet with sort, grouping and collapse (D1,
+              2026-11-14: the row used to hold sort too and a second row the group-by strip). */}
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:min-w-44">
               <div className="relative flex-1 min-w-0">
@@ -1310,21 +1337,34 @@ export default function TransactionsPage() {
                   className="w-full pl-9 pr-3 py-2 text-sm outline-none rounded-xl"
                   style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }} />
               </div>
-              <button type="button" onClick={() => setFiltersOpen(true)}
+              <button type="button" onClick={() => setFiltersOpen(true)} data-testid="tx-filters-button"
                 className="sm:hidden relative flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold shrink-0"
-                style={filtersBadge > 0
+                style={sheetBadge > 0
                   ? { background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)', color: 'var(--color-primary)' }
                   : { background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
-                aria-label={filtersBadge > 0 ? `Filters, ${filtersBadge} active` : 'Filters'}>
+                aria-label={sheetBadge > 0 ? `Filters, ${sheetBadge} active` : 'Filters'} aria-haspopup="dialog" aria-expanded={filtersOpen}>
                 <SlidersIcon />
                 Filters
-                {filtersBadge > 0 && (
+                {sheetBadge > 0 && (
                   <span className="min-w-4 h-4 px-1 rounded-full text-fine font-bold flex items-center justify-center"
-                    style={{ background: 'var(--color-primary)', color: 'white' }}>{filtersBadge}</span>
+                    style={{ background: 'var(--color-primary)', color: 'white' }}>{sheetBadge}</span>
                 )}
               </button>
             </div>
             <span className="hidden sm:contents">{filterSelects(false)}</span>
+            <button type="button" onClick={() => setFiltersOpen(true)} data-testid="tx-sort-group-button"
+              className="hidden sm:flex relative items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold shrink-0 transition-colors hover:brightness-110"
+              style={sheetBadge > 0
+                ? { background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)', color: 'var(--color-primary)' }
+                : { background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+              aria-label={sheetBadge > 0 ? `Sort and group, ${sheetBadge} changed` : 'Sort and group'} aria-haspopup="dialog" aria-expanded={filtersOpen}>
+              <SlidersIcon />
+              Sort &amp; group
+              {sheetBadge > 0 && (
+                <span className="min-w-4 h-4 px-1 rounded-full text-fine font-bold flex items-center justify-center"
+                  style={{ background: 'var(--color-primary)', color: 'white' }}>{sheetBadge}</span>
+              )}
+            </button>
             {filtersActive && (
               <button
                 onClick={clearFilters}
@@ -1356,38 +1396,30 @@ export default function TransactionsPage() {
                     icon: uncategorizedCount > 0 ? <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--color-amber)' }} /> : undefined,
                   },
                 ] as StretchTabItem<Filter>[]} />
-              <div className="hidden sm:flex items-center gap-2 flex-wrap">
-                <span className="text-fine font-semibold" style={{ color: 'var(--color-text-muted)' }}>Group by</span>
-                <StretchTabs role="radiogroup" ariaLabel="Group transactions by" value={groupBy} onChange={setGroupBy}
-                  items={GROUP_BY_OPTIONS.map((o) => ({ id: o.value, label: o.label }))} />
-              </div>
             </div>
-            <div className="hidden sm:flex items-center gap-2 flex-wrap">
-              <button onClick={() => setFilter('uncategorized')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all hover:brightness-110"
-                style={{
-                  ...(uncategorizedCount > 0
-                    ? { background: 'color-mix(in srgb, var(--color-amber) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--color-amber) 30%, transparent)', color: 'var(--color-amber)' }
-                    : { background: 'color-mix(in srgb, var(--color-green) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--color-green) 30%, transparent)', color: 'var(--color-green)' }),
-                  ...(filter === 'uncategorized' ? { boxShadow: `0 0 0 1px ${uncategorizedCount > 0 ? 'var(--color-amber)' : 'var(--color-green)'}` } : {}),
-                }}>
-                {uncategorizedCount > 0 ? '● ' : '✓ '}{uncategorizedCount} uncategorized
-              </button>
-              {/* The All tab already shows the count on phones. */}
-              <button onClick={() => setFilter('all')}
-                className="hidden sm:inline-flex px-3 py-1.5 rounded-xl text-xs font-semibold"
-                style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
-                {ledger.length} total
+            {/* One status line in place of the uncategorized / total / collapse chips
+                (D1): the count the tabs already show stays out of it on phones. */}
+            <p className="hidden sm:flex items-center gap-x-2 flex-wrap text-xs" data-testid="tx-status"
+              style={{ color: 'var(--color-text-muted)' }}>
+              <span>{groupBy === DEFAULT_GROUP_BY ? `${groups.length} day${groups.length === 1 ? '' : 's'}` : `${ledger.length} transaction${ledger.length === 1 ? '' : 's'}`}</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" onClick={() => setFilter(filter === 'uncategorized' ? 'all' : 'uncategorized')}
+                className="font-semibold transition-opacity hover:opacity-80"
+                aria-pressed={filter === 'uncategorized'}
+                style={{ color: uncategorizedCount > 0 ? 'var(--color-amber)' : 'var(--color-green)', textDecoration: filter === 'uncategorized' ? 'underline' : 'none', textUnderlineOffset: 3 }}>
+                {uncategorizedCount > 0 ? `${uncategorizedCount} uncategorized` : 'All categorized'}
               </button>
               {groups.length > 1 && (
-                <button
-                  onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(groups.map((g) => g.id)))}
-                  className="hidden sm:inline-block text-xs px-3 py-1.5 rounded-lg transition-colors hover:bg-[var(--color-elevated)]"
-                  style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>
-                  {allCollapsed ? '↓ Expand all' : '↑ Collapse all'}
-                </button>
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button type="button"
+                    onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(groups.map((g) => g.id)))}
+                    className="transition-colors hover:text-[var(--color-text-secondary)]">
+                    {allCollapsed ? 'Expand all' : 'Collapse all'}
+                  </button>
+                </>
               )}
-            </div>
+            </p>
           </div>
         </PageHeader>
 
@@ -1451,7 +1483,43 @@ export default function TransactionsPage() {
               return (
                 <StaggerItem key={accountId} className="flex flex-col gap-2">
 
-                  {/* ── Account header ── */}
+                  {g.kind === 'day' ? (
+                  /* ── Day header (the default flat ledger): the date, its totals, its count ── */
+                  <button
+                    onClick={() => toggleCollapse(accountId)} data-testid="day-header"
+                    className="flex items-center gap-3 px-3 py-2 rounded-xl w-full text-left transition-colors hover:bg-[var(--color-elevated)]"
+                    aria-expanded={!isCollapsed}>
+                    <span className="text-sm font-bold">{formatDate(g.label)}</span>
+                    {accUncategorized > 0 && (
+                      <span className="text-fine font-semibold px-1.5 py-0.5 rounded-md"
+                        style={{ background: 'color-mix(in srgb, var(--color-amber) 12%, transparent)', color: 'var(--color-amber)' }}>
+                        {accUncategorized} uncat.
+                      </span>
+                    )}
+                    <span className="ml-auto flex items-center gap-3 shrink-0">
+                      {accIncome > 0 && (
+                        <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--color-green)' }}>
+                          +${accIncome.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                      {accExpense < 0 && (
+                        <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--color-orange)' }}>
+                          -${Math.abs(accExpense).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        </span>
+                      )}
+                      <span className="text-fine px-1.5 py-0.5 rounded-md"
+                        style={{ background: 'var(--color-elevated)', color: 'var(--color-text-muted)' }}>
+                        {txList.length}
+                      </span>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"
+                        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+                        style={{ color: 'var(--color-text-muted)', transition: 'transform 0.2s', transform: isCollapsed ? 'rotate(-90deg)' : 'none' }}>
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
+                    </span>
+                  </button>
+                  ) : (
+                  /* ── Account / flow / recurring group header ── */
                   <button
                     onClick={() => toggleCollapse(accountId)}
                     className="flex items-center gap-3 px-4 py-3 rounded-xl w-full text-left transition-all hover:brightness-110"
@@ -1541,12 +1609,14 @@ export default function TransactionsPage() {
                       </svg>
                     </div>
                   </button>
+                  )}
 
-                  {/* ── Date groups (shown when expanded) ── */}
+                  {/* ── Date groups (shown when expanded). A day group is one date, so it
+                      shows its rows directly — no trunk, branch or second header. ── */}
                   {!isCollapsed && (
-                  <div className="relative flex flex-col gap-2" style={{ paddingLeft: '28px' }}>
+                  <div className="relative flex flex-col gap-2" style={g.kind === 'day' ? undefined : { paddingLeft: '28px' }}>
                     {/* Main vertical trunk line on the far left */}
-                    <div className="absolute pointer-events-none"
+                    {g.kind !== 'day' && <div className="absolute pointer-events-none"
                       style={{
                         left: '10px',
                         top: 0,
@@ -1554,14 +1624,15 @@ export default function TransactionsPage() {
                         width: '2px',
                         background: `linear-gradient(to bottom, ${accColor}80, ${accColor}08)`,
                         borderRadius: '1px',
-                      }} />
+                      }} />}
                   {dates.map((date, dateIdx) => {
                     const dateKey       = `${accountId}::${date}`;
-                    const dateCollapsed = collapsedDates.has(dateKey);
+                    const dateCollapsed = g.kind !== 'day' && collapsedDates.has(dateKey);
                     const dayUncategorized = dateMap[date].filter((t) => needsCategory(t)).length;
                     const isLast = dateIdx === dates.length - 1;
                     return (
                     <div key={date} className="relative">
+                      {g.kind !== 'day' && <>
                       {/* Curved branch connector: down from trunk then right */}
                       <div className="absolute pointer-events-none"
                         style={{
@@ -1597,6 +1668,7 @@ export default function TransactionsPage() {
                           <polyline points="6 9 12 15 18 9" />
                         </svg>
                       </button>
+                      </>}
 
                       {!dateCollapsed && (
                       <div className="flex flex-col overflow-hidden"
@@ -3021,17 +3093,17 @@ export default function TransactionsPage() {
       </main>
 
       {/* ── Drag handle (desktop only, with the insights column) ── */}
-      <div
+      {insightsOpen && <div
         onMouseDown={startBudgetResize}
         className="hidden xl:block w-1.5 shrink-0 cursor-col-resize group relative hover:bg-violet-500/30 transition-colors duration-150"
         style={{ background: 'var(--color-elevated)' }}
       >
         <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 opacity-0 group-hover:opacity-100 rounded-full transition-opacity duration-150"
           style={{ background: 'color-mix(in srgb, var(--color-primary) 70%, transparent)' }} />
-      </div>
+      </div>}
 
       {/* ── Insights column (xl+ only: below that it would squeeze the list to ~250px) ── */}
-      <div className="hidden xl:flex shrink-0 flex-col overflow-hidden border-l"
+      {insightsOpen && <div className="hidden xl:flex shrink-0 flex-col overflow-hidden border-l" data-testid="tx-insights-column"
         style={{ width: budgetWidth, minWidth: 180, maxWidth: 480, borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
         <InsightsPanel
           selectedTx={selectedTx}
@@ -3045,72 +3117,66 @@ export default function TransactionsPage() {
           onNoteUpdate={handleNoteUpdate}
           currentMonth={insightsMonth}
         />
-      </div>
+      </div>}
 
-      {/* ── Phone Filters sheet: sort / account / category / group-by / collapse ── */}
-      {filtersOpen && createPortal(
-        <div
-          className="sm:hidden fixed inset-0 z-50 flex items-end"
-          style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
-          onMouseDown={(e) => { if (e.target === e.currentTarget) setFiltersOpen(false); }}>
-          <div className="w-full rounded-t-2xl flex flex-col gap-4 p-4 pb-6 overflow-y-auto"
-            role="dialog" aria-label="Filters"
-            style={{ maxHeight: '85dvh', background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-            <div className="flex items-center justify-between">
-              <p className="text-base font-bold">Filters</p>
-              <div className="flex items-center gap-2">
-                {filtersActive && (
-                  <button type="button" onClick={clearFilters}
-                    className="text-xs font-semibold px-3 py-1.5 rounded-lg"
-                    style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
-                    Clear
+      {/* ── Sort & group sheet (the app Sheet: bottom sheet on phones, side panel from md).
+          Phones: sort / account / category / group-by / collapse. From sm the row holds
+          account and category, so the sheet keeps sort, grouping and collapse. ── */}
+      <Sheet open={filtersOpen} onOpenChange={setFiltersOpen} title={narrow ? 'Filters' : 'Sort & group'}
+        description="Sort order, grouping and filters for the transaction list">
+        <div className="flex flex-col gap-5 pt-1" data-testid="tx-filters-sheet">
+          <label className="flex flex-col gap-1.5">
+            <span className="text-fine font-semibold" style={{ color: 'var(--color-text-muted)' }}>Sort</span>
+            {sortSelect}
+          </label>
+          <div className="sm:hidden flex flex-col gap-3 [&>select]:w-full">
+            {filterSelects(true)}
+          </div>
+          <div>
+            <p className="text-fine font-semibold mb-1.5" style={{ color: 'var(--color-text-muted)' }}>Group by</p>
+            <div role="radiogroup" aria-label="Group transactions by" className="grid grid-cols-2 gap-1 p-1 rounded-xl"
+              style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
+              {GROUP_BY_OPTIONS.map((o) => {
+                const on = groupBy === o.value;
+                return (
+                  <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => setGroupBy(o.value)}
+                    className="px-2 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate"
+                    style={on
+                      ? { background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)' }
+                      : { color: 'var(--color-text-muted)', border: '1px solid transparent' }}>
+                    {o.label}
                   </button>
-                )}
-                <button type="button" onClick={() => setFiltersOpen(false)}
-                  className="text-xs font-semibold px-3 py-1.5 rounded-lg"
-                  style={{ background: 'color-mix(in srgb, var(--color-primary) 20%, transparent)', color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)' }}>
-                  Done
-                </button>
-              </div>
+                );
+              })}
             </div>
-            <div className="flex flex-col gap-3 [&>select]:w-full">
-              {filterSelects(true)}
-            </div>
-            <div>
-              <p className="text-fine font-semibold mb-1.5" style={{ color: 'var(--color-text-muted)' }}>Group by</p>
-              <div role="radiogroup" aria-label="Group transactions by" className="grid grid-cols-[1fr_1.7fr_1fr] gap-1 p-1 rounded-xl"
-                style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
-                {GROUP_BY_OPTIONS.map((o) => {
-                  const on = groupBy === o.value;
-                  return (
-                    <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => setGroupBy(o.value)}
-                      className="px-2 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate"
-                      style={on
-                        ? { background: 'color-mix(in srgb, var(--color-primary) 18%, transparent)', color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)' }
-                        : { color: 'var(--color-text-muted)', border: '1px solid transparent' }}>
-                      {o.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <p className="text-fine mt-1.5" style={{ color: 'var(--color-text-muted)' }}>
+              {groupBy === 'day' ? 'A flat list, one block per day with its totals.' : 'Groups you can fold, each listed day by day.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
             {groups.length > 1 && (
               <button type="button"
                 onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(groups.map((g) => g.id)))}
-                className="text-xs font-semibold px-3 py-2.5 rounded-xl"
+                className="text-xs font-semibold px-3 py-2 rounded-xl"
                 style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
-                {allCollapsed ? '↓ Expand all groups' : '↑ Collapse all groups'}
+                {allCollapsed ? 'Expand all' : 'Collapse all'}
+              </button>
+            )}
+            {(filtersActive || groupBy !== DEFAULT_GROUP_BY) && (
+              <button type="button" onClick={() => { clearFilters(); setGroupBy(DEFAULT_GROUP_BY); }}
+                className="text-xs font-semibold px-3 py-2 rounded-xl"
+                style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
+                Reset to defaults
               </button>
             )}
           </div>
-        </div>,
-        document.body
-      )}
+        </div>
+      </Sheet>
 
-      {/* ── Bottom sheet (below xl, where the insights column is hidden) ── */}
+      {/* ── Bottom sheet for a picked row: below xl, and at xl while the insights column is closed ── */}
       {selectedTx && createPortal(
         <div
-          className="xl:hidden fixed inset-0 z-50 flex items-end"
+          className={`${insightsOpen ? 'xl:hidden' : ''} fixed inset-0 z-50 flex items-end`}
           style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
           onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedTx(null); }}>
           <div className="w-full rounded-t-2xl flex flex-col overflow-hidden"
@@ -3191,6 +3257,13 @@ function PencilIcon() {
 }
 function KebabIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>;
+}
+function SparkIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z" />
+    </svg>
+  );
 }
 function SlidersIcon() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>;

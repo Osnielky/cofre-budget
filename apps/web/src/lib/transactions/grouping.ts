@@ -1,24 +1,35 @@
 /** How the Transactions list is split into top-level, collapsible groups.
-    Within every group rows are still shown day by day. */
-export type GroupBy = 'bank' | 'flow' | 'recurring';
+    `day` (the default since 2026-11-14) is the flat ledger: one group per calendar
+    day, in the order the rows already have, with the day's totals in its header.
+    Within every other group rows are still shown day by day. */
+export type GroupBy = 'day' | 'bank' | 'flow' | 'recurring';
 
 export const GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
+  { value: 'day', label: 'Day' },
   { value: 'bank', label: 'Bank' },
   { value: 'flow', label: 'Income / Expenses' },
   { value: 'recurring', label: 'Recurring' },
 ];
 
-export type GroupKind = 'bank' | 'income' | 'expense' | 'other' | 'recurring' | 'one-time';
+export const DEFAULT_GROUP_BY: GroupBy = 'day';
+
+export function isGroupBy(value: string | null | undefined): value is GroupBy {
+  return GROUP_BY_OPTIONS.some((o) => o.value === value);
+}
+
+export type GroupKind = 'day' | 'bank' | 'income' | 'expense' | 'other' | 'recurring' | 'one-time';
 
 export interface TxGroup<T> {
   id: string;        // stable collapse key, unique across group-by modes
   kind: GroupKind;
+  /** A `day` group's label is the ISO date; the page formats it. */
   label: string;
   hint: string;
   txs: T[];
 }
 
 interface GroupableTx {
+  date: string;
   amount: number | string;
   bankAccountId: string | null;
   bankAccount: { bankName: string } | null;
@@ -33,6 +44,14 @@ export interface GroupingRules<T> {
 
 /** Splits already-filtered, already-sorted rows into groups, keeping row order. */
 export function groupTransactions<T extends GroupableTx>(txs: T[], by: GroupBy, rules: GroupingRules<T>): TxGroup<T>[] {
+  if (by === 'day') {
+    const map = new Map<string, T[]>();
+    for (const t of txs) {
+      if (!map.has(t.date)) map.set(t.date, []);
+      map.get(t.date)!.push(t);
+    }
+    return [...map.entries()].map(([date, list]) => ({ id: `day:${date}`, kind: 'day' as const, label: date, hint: '', txs: list }));
+  }
   if (by === 'bank') {
     const map = new Map<string, T[]>();
     for (const t of txs) {
