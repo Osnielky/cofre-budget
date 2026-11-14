@@ -45,7 +45,7 @@ export default function MyTicketsList() {
       {tickets === null && !error && <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>Loading…</p>}
       {tickets && tickets.length === 0 && (
         <p className="text-sm rounded-2xl px-5 py-6 text-center" style={{ color: 'var(--color-text-secondary)', background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-          No reports yet. If something looks wrong, use <strong>Report a problem</strong> in the sidebar and we&rsquo;ll take it from there.
+          No reports yet. If something looks wrong, use <strong>Report a problem</strong> above (or from your account menu on any page) and we&rsquo;ll take it from there.
         </p>
       )}
       {tickets && tickets.length > 0 && (

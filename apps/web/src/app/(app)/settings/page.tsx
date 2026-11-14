@@ -2,13 +2,15 @@
 
 import PageHeader from '@/components/PageHeader';
 import StatTile from '@/components/StatTile';
-import { useState, useEffect, useCallback, useMemo, useRef, Fragment, FormEvent, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useState, useEffect, useCallback, useMemo, useRef, FormEvent, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import PlaidLauncher from '@/components/PlaidLauncher';
 import { Stagger, StaggerItem } from '@/components/motion/stagger';
-import { useStretchIndicator } from '@/components/ui/useStretchIndicator';
+import { StretchTabs } from '@/components/ui/StretchTabs';
+import { SectionIcon, SettingsList, SettingsSubNav } from '@/components/settings/SettingsNav';
+import { DEFAULT_SETTINGS_TAB, firstTabOf, sectionForTab, tabFromSearch, type SettingsTab } from '@/lib/settings/sections';
 import BankSelect, { BANKS } from '@/components/BankSelect';
 import BankLogo from '@/components/BankLogo';
 import AccountTypeIcon from '@/components/AccountTypeIcon';
@@ -16,8 +18,8 @@ import type { PreviewExchangeResult } from '@/components/PlaidMergeReviewModal';
 import { ACCOUNT_TYPES, ACCOUNT_GROUPS, isLiability } from '@/lib/accountTypes';
 import { connectBankError, InstitutionLimitError } from '@/lib/connect-bank-error';
 
-/* One tab shows at a time, so each tab body and modal is its own chunk and only
-   downloads when opened. The Bank Accounts tab (the default) stays inline. */
+/* One panel shows at a time, so each panel body and modal is its own chunk and
+   only downloads when opened. The Bank Accounts panel stays inline. */
 const CategoryManager = dynamic(() => import('@/components/CategoryManager'));
 const RulesManager = dynamic(() => import('@/components/RulesManager'));
 const RecurringManager = dynamic(() => import('@/components/RecurringManager'));
@@ -27,6 +29,7 @@ const IntegrationsTab = dynamic(() => import('@/components/IntegrationsTab'));
 const BillingTab = dynamic(() => import('@/components/BillingTab'));
 const AppearanceTab = dynamic(() => import('@/components/AppearanceTab'));
 const MyTicketsList = dynamic(() => import('@/components/support/MyTicketsList'));
+const DataPanel = dynamic(() => import('@/components/settings/DataPanel'));
 const CsvImportModal = dynamic(() => import('@/components/CsvImportModal'), { ssr: false });
 const DataResetModal = dynamic(() => import('@/components/DataResetModal'), { ssr: false });
 const PlaidMergeReviewModal = dynamic(() => import('@/components/PlaidMergeReviewModal'), { ssr: false });
@@ -34,7 +37,6 @@ const PlaidMergeReviewModal = dynamic(() => import('@/components/PlaidMergeRevie
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
 type AccountType = string;
-type Tab = 'account' | 'banks' | 'categories' | 'recurring' | 'rules' | 'projects' | 'appearance' | 'integrations' | 'billing' | 'help' | 'data';
 
 interface BankAccount {
   id: string;
@@ -135,120 +137,21 @@ const inputStyle: React.CSSProperties = {
   color: 'var(--color-text-primary)',
 };
 
-/** `short` is the label below 2xl, where ten full labels no longer fit beside the sidebar. */
-const TABS: { id: Tab; label: string; short?: string; icon: React.ReactNode }[] = [
-  {
-    id: 'account',
-    label: 'Account',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'banks',
-    label: 'Bank Accounts',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="9" width="18" height="12" rx="2"/><path d="M8 9V5a2 2 0 0 1 4 0v4"/><path d="M3 9h18"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'categories',
-    label: 'Categories',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'recurring',
-    label: 'Recurring Payments',
-    short: 'Recurring',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/>
-        <path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'rules',
-    label: 'Categorization Rules',
-    short: 'Rules',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a3 3 0 0 0-6 0Z"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'projects',
-    label: 'Project Categories',
-    short: 'Projects',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M2 20h20M5 20V8l7-5 7 5v12"/><path d="M9 20v-5h6v5"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'integrations',
-    label: 'Integrations',
-    icon: (
-      <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-      </svg>
-    ),
-  },
-  {
-    id: 'billing',
-    label: 'Billing',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'appearance',
-    label: 'Appearance',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'help',
-    label: 'Help & Feedback',
-    short: 'Help',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/>
-        <path d="M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M14.83 9.17l4.24-4.24M9.17 14.83l-4.24 4.24"/>
-      </svg>
-    ),
-  },
-  {
-    id: 'data',
-    label: 'Data & Privacy',
-    short: 'Data',
-    icon: (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
-        <path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-      </svg>
-    ),
-  },
-];
-
 function SettingsPageInner() {
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<Tab>('banks');
+  const router = useRouter();
+  /* The open panel, from the URL (lib/settings/sections.ts). null = the URL names
+     none: phones show the list of sections, wider screens the first section. */
+  const [activeTab, setActiveTab] = useState<SettingsTab | null>(() => tabFromSearch(searchParams));
+  const shownTab: SettingsTab = activeTab ?? DEFAULT_SETTINGS_TAB;
+  const section = sectionForTab(shownTab);
+  /* Every section / panel change goes through the URL so links, reloads and the
+     phone's back button agree on what is open. The state is set at once so the
+     panel does not wait for the navigation. */
+  const go = useCallback((tab: SettingsTab | null) => {
+    setActiveTab(tab);
+    router.push(tab ? `/settings?tab=${tab}` : '/settings', { scroll: false });
+  }, [router]);
   const [gmailStatus, setGmailStatus] = useState<{ connected: boolean; email?: string; connectedAt?: string } | null>(null);
   const [gmailLoading, setGmailLoading] = useState(false);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -285,22 +188,11 @@ function SettingsPageInner() {
     return () => document.removeEventListener('mousedown', onDown);
   }, []);
 
-  useEffect(() => {
-    if (searchParams.get('checkout') === 'success') {
-      // Stripe Checkout's success_url lands here — always show the new plan,
-      // regardless of any ?tab= param also present.
-      setActiveTab('billing');
-      return;
-    }
-    const tab = searchParams.get('tab') as Tab | null;
-    if (tab && ['account', 'banks', 'categories', 'rules', 'projects', 'appearance', 'integrations', 'billing', 'help'].includes(tab)) {
-      setActiveTab(tab);
-    }
-    // Re-run whenever the query string actually changes (e.g. clicking "Upgrade" while
-    // already on /settings only changes the URL — Next.js's App Router does not remount
-    // this client component for a query-only navigation, so a mount-only effect here
-    // would never see the new ?tab= value).
-  }, [searchParams]);
+  // Re-run whenever the query string changes (e.g. clicking "Upgrade" while already
+  // on /settings only changes the URL — the App Router does not remount this client
+  // component for a query-only navigation). Stripe Checkout's success_url lands on
+  // Billing whatever else the URL says (tabFromSearch).
+  useEffect(() => { setActiveTab(tabFromSearch(searchParams)); }, [searchParams]);
 
   /* Pick up state handed off by /settings/plaid-oauth-redirect — that page is a
      lightweight Link landing page for banks requiring Plaid's OAuth redirect
@@ -321,14 +213,14 @@ function SettingsPageInner() {
   }, []);
 
   useEffect(() => {
-    if (activeTab !== 'integrations') return;
+    if (shownTab !== 'integrations') return;
     setGmailLoading(true);
     fetch(`${API}/gmail/status`, { credentials: 'include' })
       .then((r) => r.json())
       .then(setGmailStatus)
       .catch(() => setGmailStatus({ connected: false }))
       .finally(() => setGmailLoading(false));
-  }, [activeTab]);
+  }, [shownTab]);
 
   const [form, setForm] = useState({
     bankName: '', accountName: '', accountType: 'checking' as AccountType,
@@ -638,30 +530,11 @@ function SettingsPageInner() {
     };
   }, [accounts]);
 
-  /* Keep the active tab in view on narrow screens where the strip scrolls, and
-     fade whichever edge still has tabs hidden behind it. */
-  const tabStripRef = useRef<HTMLDivElement>(null);
-  const [tabFade, setTabFade] = useState({ left: false, right: false });
-  useEffect(() => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    const measure = () => setTabFade({
-      left: el.scrollLeft > 4,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
-    });
-    measure();
-    el.addEventListener('scroll', measure, { passive: true });
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => { el.removeEventListener('scroll', measure); ro.disconnect(); };
-  }, []);
-  useEffect(() => {
-    document.querySelector<HTMLElement>(`[data-settings-tab="${activeTab}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }, [activeTab]);
-  /* The underline is one bar that stretches from tab to tab; 8px in from each tab edge. */
-  const tabWrapRef = useRef<HTMLDivElement>(null);
-  const tabIndicatorRef = useStretchIndicator(tabWrapRef, activeTab, { pad: 8 });
+  /* The strip inside a section with several panels; short labels below sm. */
+  const panelItems = section.panels.map((p) => ({
+    id: p.id,
+    label: p.short ? <><span className="sm:hidden">{p.short}</span><span className="hidden sm:inline">{p.label}</span></> : p.label,
+  }));
 
   return (
     <div className="contents">
@@ -669,61 +542,52 @@ function SettingsPageInner() {
       {linkToken && <PlaidLauncher token={linkToken} onSuccess={onPlaidSuccess} onExit={onPlaidExit} />}
 
       <main className="flex-1 overflow-y-auto pt-14 md:pt-0">
-        {/* Page header */}
-        {/* top-0, not top-14: <main> already pads for the phone top bar, and a
-            scroll container's padding is excluded from the sticky box, so a 56px
-            offset here would double up and hide the first rows of every tab. */}
-        <PageHeader sticky="always" title="Settings" className="pb-0!">
+        <PageHeader title="Settings" />
 
-          {/* Tab strip: underline tabs, one row that scrolls sideways when it must
-              (phones, the icon rail) and spreads out when it can. The destructive
-              Delete action sits apart on the right, icon-only below sm. */}
-          <nav aria-label="Settings sections" className="relative -mx-4 sm:-mx-6">
-            {tabFade.left && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-10 z-10" style={{ background: 'linear-gradient(90deg, var(--header-bg), transparent)' }} />}
-            {tabFade.right && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-14 z-10" style={{ background: 'linear-gradient(270deg, var(--header-bg), transparent)' }} />}
-            <div ref={tabStripRef} className="overflow-x-auto px-4 sm:px-6" style={{ scrollbarWidth: 'none' }}>
-              <div ref={tabWrapRef} className="relative flex items-stretch gap-0.5 min-w-max">
-                <span ref={tabIndicatorRef} aria-hidden="true" className="absolute -bottom-px h-[2px] rounded-full pointer-events-none"
-                  style={{ opacity: 0, background: 'var(--color-primary)', boxShadow: '0 0 10px color-mix(in srgb, var(--color-primary) 70%, transparent)' }} />
-                {TABS.map((tab) => {
-                  const active = activeTab === tab.id;
-                  const danger = tab.id === 'data';
-                  return (
-                    <Fragment key={tab.id}>
-                      {danger && <div className="ml-auto w-px self-center h-5 mx-1.5 shrink-0" style={{ background: 'var(--color-border)' }} />}
-                      <button
-                        type="button"
-                        data-settings-tab={tab.id}
-                        data-tab-key={tab.id}
-                        aria-current={active ? 'page' : undefined}
-                        aria-label={danger ? tab.label : undefined}
-                        title={danger ? tab.label : undefined}
-                        onClick={() => danger ? setShowResetModal(true) : setActiveTab(tab.id)}
-                        className="relative flex items-center gap-1.5 px-2.5 lg:px-3 pt-1.5 pb-2.5 text-[12.5px] lg:text-[13px] font-semibold whitespace-nowrap rounded-t-lg transition-colors hover:bg-[color-mix(in_srgb,var(--color-text-primary)_5%,transparent)]"
-                        style={{ color: danger ? 'var(--color-rose)' : active ? 'var(--color-primary)' : 'var(--color-text-secondary)' }}>
-                        <span className={active ? '' : 'opacity-75'}>{tab.icon}</span>
-                        {tab.short ? (
-                          <>
-                            <span className="2xl:hidden">{tab.short}</span>
-                            <span className="hidden 2xl:inline">{tab.label}</span>
-                          </>
-                        ) : (
-                          <span className={danger ? 'hidden sm:inline' : ''}>{tab.label}</span>
-                        )}
-                      </button>
-                    </Fragment>
-                  );
-                })}
+        {/* From md: the six sections in a left column that stays put (icon-only on
+            the tablet rail, labels from lg) and the open section beside it. Below
+            md: the list of sections, or the open section under a back row. */}
+        <div className="p-4 sm:p-6 md:grid md:grid-cols-[3.5rem_1fr] lg:grid-cols-[15rem_1fr] md:gap-6 lg:gap-8 md:items-start">
+          <div className="hidden md:block md:sticky md:top-0">
+            <SettingsSubNav active={section.id} onPick={(id) => go(firstTabOf(id))} />
+          </div>
+
+          {activeTab === null && (
+            <div className="md:hidden"><SettingsList onPick={(id) => go(firstTabOf(id))} /></div>
+          )}
+
+          <div className={`${activeTab === null ? 'hidden md:block' : ''} min-w-0`} data-testid="settings-section">
+            <div className="flex flex-col gap-3 mb-4 sm:mb-5">
+              <button type="button" onClick={() => go(null)} data-testid="settings-back"
+                className="md:hidden self-start inline-flex items-center gap-1 -ml-1 px-1 py-0.5 rounded-lg text-sm font-semibold cursor-pointer"
+                style={{ color: 'var(--color-primary)' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+                All settings
+              </button>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+                <div className="flex items-center gap-2.5 min-w-0 mr-auto">
+                  <span className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center" aria-hidden="true"
+                    style={{ background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', color: 'var(--color-primary)' }}>
+                    <SectionIcon icon={section.icon} />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold leading-tight" style={{ color: 'var(--color-text-primary)' }}>{section.label}</h2>
+                    <p className="text-fine leading-tight mt-0.5" style={{ color: 'var(--color-text-muted)' }}>{section.description}</p>
+                  </div>
+                </div>
+                {section.panels.length > 1 && (
+                  <div data-testid="settings-panels" className="max-w-full">
+                    <StretchTabs items={panelItems} value={shownTab} onChange={(id) => go(id)} ariaLabel={`${section.label} panels`} size="sm" />
+                  </div>
+                )}
               </div>
             </div>
-          </nav>
-        </PageHeader>
 
-        {/* Keyed by the tab so each section rises in when picked. */}
-        <Stagger key={activeTab} className="p-4 sm:p-6"><StaggerItem>
+            {/* Keyed by the panel so each one rises in when picked. */}
+            <Stagger key={shownTab}><StaggerItem>
 
           {/* ── BANK ACCOUNTS TAB ── */}
-          {activeTab === 'banks' && (
+          {shownTab === 'banks' && (
             <div className="flex flex-col gap-5"><>
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-sm max-w-2xl" style={{ color: 'var(--color-text-muted)' }}>
@@ -764,7 +628,7 @@ function SettingsPageInner() {
                   style={{ background: 'color-mix(in srgb, var(--color-primary) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)' }}>
                   <span>✨</span>
                   <p className="flex-1 min-w-[200px]" style={{ color: 'var(--color-text-primary)' }}>{upgradeNotice}</p>
-                  <button onClick={() => { setUpgradeNotice(''); setActiveTab('billing'); }}
+                  <button onClick={() => { setUpgradeNotice(''); go('billing'); }}
                     className="btn-gold py-2 px-4 text-xs font-semibold shrink-0 cursor-pointer" style={{ borderRadius: 12 }}>
                     See plans
                   </button>
@@ -1329,36 +1193,41 @@ function SettingsPageInner() {
           )}
 
           {/* ── ACCOUNT TAB ── */}
-          {activeTab === 'account' && <AccountSettings />}
+          {shownTab === 'account' && <AccountSettings />}
 
           {/* ── CATEGORIES TAB ── */}
-          {activeTab === 'categories' && <CategoryManager />}
-          {activeTab === 'recurring' && <RecurringManager />}
-          {activeTab === 'rules' && <RulesManager />}
+          {shownTab === 'categories' && <CategoryManager />}
+          {shownTab === 'recurring' && <RecurringManager />}
+          {shownTab === 'rules' && <RulesManager />}
 
           {/* ── PROJECT CATEGORIES TAB ── */}
-          {activeTab === 'projects' && <ProjectCategoryManager />}
+          {shownTab === 'projects' && <ProjectCategoryManager />}
 
           {/* ── INTEGRATIONS TAB ── */}
-          {activeTab === 'integrations' && (
+          {shownTab === 'integrations' && (
             <IntegrationsTab
               status={gmailStatus}
               loading={gmailLoading}
               onDisconnect={handleGmailDisconnect}
-              onManageData={() => setShowResetModal(true)}
+              onManageData={() => go('data')}
             />
           )}
 
-          {/* ── BILLING TAB ── */}
-          {activeTab === 'billing' && <BillingTab />}
+          {/* ── DATA & PRIVACY PANEL ── */}
+          {shownTab === 'data' && <DataPanel onReset={() => setShowResetModal(true)} />}
 
-          {/* ── APPEARANCE TAB ── */}
-          {activeTab === 'help' && (
+          {/* ── BILLING TAB ── */}
+          {shownTab === 'billing' && <BillingTab />}
+
+          {/* ── HELP / APPEARANCE PANELS ── */}
+          {shownTab === 'help' && (
             <div className="max-w-2xl"><MyTicketsList /></div>
           )}
-          {activeTab === 'appearance' && <AppearanceTab />}
+          {shownTab === 'appearance' && <AppearanceTab />}
 
-        </StaggerItem></Stagger>
+            </StaggerItem></Stagger>
+          </div>
+        </div>
       </main>
 
       {importAccount && (
