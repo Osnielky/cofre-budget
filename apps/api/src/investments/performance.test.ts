@@ -46,7 +46,8 @@ describe('computePerformance', () => {
     expect(p.trades).toMatchObject({ total: 2, closed: 1, wins: 1, losses: 0, winRate: 100, avgWin: 98, avgLoss: null, profitFactor: null });
     expect(p.recentClosed[0]).toEqual({ date: '2026-10-20', symbol: 'VTI', side: 'long', quantity: 10, entry: 240.1, exit: 250, fees: 1, pnl: 98 });
     expect(p.openPositions).toEqual([]);
-    expect(p.bySymbol).toEqual([{ symbol: 'VTI', name: 'VTI Inc', realized: 98, closedTrades: 1, wins: 1, openQuantity: 0, avgCost: null, costBasis: 0 }]);
+    expect(p.bySymbol).toEqual([{ symbol: 'VTI', name: 'VTI Inc', realized: 98, closedTrades: 1, wins: 1, openQuantity: 0, avgCost: null, costBasis: 0, unknownBasis: false }]);
+    expect(p.unknownBasisProceeds).toBe(0);
     expect(p.byMonth).toEqual([{ month: '2026-10', realized: 98, income: 0, fees: 0, closedTrades: 1 }]);
     expect([p.from, p.to]).toEqual(['2026-10-01', '2026-10-20']);
   });
@@ -75,10 +76,42 @@ describe('computePerformance', () => {
     expect(p.openPositions).toEqual([]);
   });
 
-  it('selling more than held flips the position into a short', () => {
-    const p = computePerformance([buy('2026-10-01', 'TQQQ', 5, 70), sell('2026-10-02', 'TQQQ', 8, 72)]);
+  it('a short sale beyond the long position flips it into a short', () => {
+    const p = computePerformance([
+      buy('2026-10-01', 'TQQQ', 5, 70),
+      row({ date: '2026-10-02', type: 'sell', subtype: 'sell short', symbol: 'TQQQ', quantity: -8, price: 72, amount: 576, securityName: 'TQQQ Inc' }),
+    ]);
     expect(p.realizedPnl).toBe(10);
     expect(p.openPositions).toEqual([{ symbol: 'TQQQ', name: 'TQQQ Inc', side: 'short', quantity: 3, avgCost: 72, costBasis: 216, since: '2026-10-02' }]);
+    expect(p.unknownBasisProceeds).toBe(0);
+    expect(p.unknownBasisSymbols).toEqual([]);
+  });
+
+  it('a plain sell with no purchase in the history is sold with unknown cost, never a phantom short', () => {
+    /* Cofre's history opened on "sell 4 SOXL"; the buys that follow must open real
+       lots instead of covering a short the user never had. */
+    const p = computePerformance([
+      sell('2025-12-01', 'SOXL', 4, 40),
+      buy('2025-12-10', 'SOXL', 10, 30),
+      sell('2025-12-20', 'SOXL', 10, 35),
+    ]);
+    expect(p.unknownBasisProceeds).toBe(160);
+    expect(p.unknownBasisSymbols).toEqual(['SOXL']);
+    expect(p.realizedPnl).toBe(50);
+    expect(p.trades.closed).toBe(1);
+    expect(p.trades.total).toBe(3);
+    expect(p.openPositions).toEqual([]);
+    expect(p.netResult).toBe(50);
+  });
+
+  it('a plain sell beyond the long position realizes the covered part and books the rest as unknown cost', () => {
+    const p = computePerformance([buy('2026-10-01', 'TQQQ', 5, 70), sell('2026-10-02', 'TQQQ', 8, 72, 0.8)]);
+    // 5 closed at (72 − 70) each minus 5/8 of the fee; the other 3 are proceeds (216) less their 3/8 of the fee
+    expect(p.realizedPnl).toBe(9.5);
+    expect(p.unknownBasisProceeds).toBe(215.7);
+    expect(p.unknownBasisSymbols).toEqual(['TQQQ']);
+    expect(p.openPositions).toEqual([]);
+    expect(p.bySymbol[0]).toMatchObject({ symbol: 'TQQQ', unknownBasis: true });
   });
 
   it('counts cash activity by kind and nets the result', () => {
@@ -177,6 +210,16 @@ describe('mergePerformance', () => {
     cash('2026-09-01', 'deposit', 1000), cash('2026-09-20', 'withdrawal', -300),
   ]);
   const merged = mergePerformance([{ label: 'Schwab', summary: schwab }, { label: 'Futures', summary: futures }]);
+
+  it('sums the unknown-cost proceeds and unions the symbols', () => {
+    const a = computePerformance([sell('2026-08-01', 'ES', 1, 50)]);
+    const b = computePerformance([sell('2026-08-01', 'ES', 2, 50), sell('2026-08-02', 'AMD', 1, 500)]);
+    const m = mergePerformance([{ label: 'A', summary: a }, { label: 'B', summary: b }]);
+    expect(m.unknownBasisProceeds).toBe(650);
+    expect(m.unknownBasisSymbols).toEqual(['AMD', 'ES']);
+    expect(m.bySymbol.find((s) => s.symbol === 'ES')).toMatchObject({ unknownBasis: true });
+    expect(merged.unknownBasisProceeds).toBe(0);
+  });
 
   it('adds the totals and re-derives the trade statistics from gross sums', () => {
     expect(merged).toMatchObject({ rows: 13, from: '2026-08-05', to: '2026-10-15', realizedPnl: 68, income: 45.5, fees: 2.5, contributions: 6000, withdrawals: 300, netContributed: 5700, netResult: 111 });

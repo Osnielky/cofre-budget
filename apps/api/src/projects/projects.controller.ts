@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, Request } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { ProjectsService, ProjectDto, ProjectCategoryDto, ManualAccountDto } from './projects.service';
+import { ProjectsService, ProjectDto, ProjectCategoryDto, ManualAccountDto, MoveAccountDto } from './projects.service';
 import type { TradingAccountMeta } from './project-account.entity';
 
 @UseGuards(JwtAuthGuard)
@@ -87,6 +87,11 @@ export class ProjectsController {
   @Patch(':id/accounts/:accountId')
   updateAccountMeta(@Param('id') id: string, @Param('accountId') accountId: string, @Request() req: any, @Body() patch: Partial<TradingAccountMeta>) {
     return this.service.updateAccountMeta(id, accountId, req.user.id, patch);
+  }
+
+  @Post(':id/accounts/:accountId/move')
+  moveAccount(@Param('id') id: string, @Param('accountId') accountId: string, @Request() req: any, @Body() dto: MoveAccountDto) {
+    return this.service.moveAccount(id, accountId, req.user.id, dto);
   }
 
   @Delete(':id/accounts/:accountId')

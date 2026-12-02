@@ -15,9 +15,10 @@ export interface TradingSectionProject { id: string; name: string }
    strip, combined monthly P&L, money in & out, and one card per account. Level 2
    (accountId): that account alone — see AccountView (Task 9). Fetches
    /investments/performance once per project and after any change. */
-export default function TradingAccountsSection({ project, accountId, onSelectAccount, onProjectChanged, onEditProject, onAddAccount, refreshKey = 0 }: {
+export default function TradingAccountsSection({ project, accountId, onSelectAccount, onProjectChanged, onEditProject, onAddAccount, onMoved, refreshKey = 0 }: {
   project: TradingSectionProject; accountId: string | null; onSelectAccount: (id: string | null) => void;
-  onProjectChanged: () => Promise<void>; onEditProject: () => void; onAddAccount: () => void; refreshKey?: number;
+  onProjectChanged: () => Promise<void>; onEditProject: () => void; onAddAccount: () => void;
+  onMoved?: (target: { id: string; type: string }) => Promise<void>; refreshKey?: number;
 }) {
   const [data, setData] = useState<ProjectPerformance | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +72,7 @@ export default function TradingAccountsSection({ project, accountId, onSelectAcc
       {errorLine}
       <AccountView projectId={project.id} data={data} account={current}
         onBack={() => onSelectAccount(null)} onSwitch={onSelectAccount}
-        onChanged={onProjectChanged} />
+        onChanged={onProjectChanged} onMoved={onMoved} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not } from 'typeorm';
@@ -10,6 +10,7 @@ import {
   AccountType,
 } from 'plaid';
 import { PlaidItem } from './plaid-item.entity';
+import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
 import { parsePlaidCountries } from './plaid-countries';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { Transaction } from '../transactions/transaction.entity';
@@ -85,6 +86,7 @@ export class PlaidService {
     private rulesService: CategorizationRulesService,
     private creditCards: CreditCardsService,
     @InjectRepository(TransactionTombstone) private tombstones: Repository<TransactionTombstone>,
+    @Optional() private balances?: BalanceHistoryService,
   ) {
     const secret = this.config.get<string>('JWT_SECRET');
     if (!secret) throw new Error('JWT_SECRET is required for PlaidService token encryption');
@@ -307,6 +309,7 @@ export class PlaidService {
       });
       accounts.push(await this.accountRepo.save(account));
     }
+    await this.balances?.record(accounts);
 
     await this.runSync(item, accessToken, cutoverDates.size > 0 ? cutoverDates : undefined);
     await this.syncLiabilities(item, accessToken);
@@ -327,15 +330,17 @@ export class PlaidService {
 
     /* Refresh balances */
     const balanceRes = await timed('plaid', 'accountsBalanceGet', () => this.client.accountsBalanceGet({ access_token: accessToken }));
+    const refreshed: BankAccount[] = [];
     for (const pa of balanceRes.data.accounts) {
       const account = await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
       if (account) {
         account.balance = pa.balances.current ?? account.balance;
         // Accounts connected before masks were stored get their last 4 digits here.
         if (!account.last4 && pa.mask) account.last4 = pa.mask.slice(-4);
-        await this.accountRepo.save(account);
+        refreshed.push(await this.accountRepo.save(account));
       }
     }
+    await this.balances?.record(refreshed);
     await this.syncLiabilities(item, accessToken);
     await this.syncInvestments(item, accessToken);
   }
@@ -357,13 +362,15 @@ export class PlaidService {
     const accessToken = decryptToken(item.accessToken, this.encKey);
     const counts = await this.runSync(item, accessToken);
     const balanceRes = await timed('plaid', 'accountsBalanceGet', () => this.client.accountsBalanceGet({ access_token: accessToken }));
+    const refreshed: BankAccount[] = [];
     for (const pa of balanceRes.data.accounts) {
       const account = await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
       if (account) {
         account.balance = pa.balances.current ?? account.balance;
-        await this.accountRepo.save(account);
+        refreshed.push(await this.accountRepo.save(account));
       }
     }
+    await this.balances?.record(refreshed);
     return counts;
   }
 

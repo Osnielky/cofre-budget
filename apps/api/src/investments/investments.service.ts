@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Transaction } from '../transactions/transaction.entity';
@@ -7,6 +7,9 @@ import { Project } from '../projects/project.entity';
 import { ProjectAccount, type TradingAccountMeta } from '../projects/project-account.entity';
 import { ActivityRow, computePerformance, mergePerformance, PerformanceSummary } from './performance';
 import { brokerCashByMonth, cashSummary, tradingOverview, type CashRow, type CashSummary, type MonthFlow, type TradingOverview } from './trading-cash';
+import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioPeriod, type SeriesPoint } from './portfolio';
+import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
+import type { OpenPosition, SymbolSummary } from './performance';
 
 /** One transaction row as the engine reads it. */
 export function toActivityRow(t: Transaction): ActivityRow {
@@ -45,6 +48,24 @@ export interface ProjectPerformance {
   unassigned: number;
 }
 
+/** One account's value story for the Investing project (spec §3). */
+export interface AccountPortfolio {
+  account: AccountRef;
+  meta: AccountMeta;
+  period: PeriodFigures;
+  series: SeriesPoint[];
+  byMonth: PortfolioMonth[];
+  holdings: OpenPosition[];
+  unknownBasisSymbols: string[];
+  bySymbol: SymbolSummary[];
+}
+export interface ProjectPortfolio {
+  project: { id: string; name: string };
+  period: PortfolioPeriod;
+  accounts: AccountPortfolio[];
+  combined: PortfolioFigures;
+}
+
 const ref = (a: BankAccount): AccountRef => ({ id: a.id, bankName: a.bankName, accountName: a.accountName, accountType: a.accountType });
 const DEFAULT_META: TradingAccountMeta = { kind: 'broker', status: 'active', firm: null, accountSize: null, startedAt: null, endedAt: null, notes: null };
 
@@ -65,6 +86,7 @@ export class InvestmentsService {
     @InjectRepository(BankAccount) private accountRepo: Repository<BankAccount>,
     @InjectRepository(Project) private projectRepo: Repository<Project>,
     @InjectRepository(ProjectAccount) private linkRepo: Repository<ProjectAccount>,
+    @Optional() private balances?: BalanceHistoryService,
   ) {}
 
   private today(): string { return new Date().toISOString().slice(0, 10); }
@@ -93,6 +115,53 @@ export class InvestmentsService {
     return { ...computePerformance(activity), account: ref(account), meta, cash, cashByMonth: brokerCashByMonth(activity, today) };
   }
 
+  /** Value, deposits and gain of one account over a period; the live balance is
+      recorded first so today always has a point. */
+  private async portfolioOf(userId: string, account: BankAccount, link: ProjectAccount | null, period: PortfolioPeriod): Promise<AccountPortfolio> {
+    const rows = await this.txRepo.find({
+      where: { userId, bankAccountId: account.id, isSplitParent: false },
+      order: { date: 'ASC', createdAt: 'ASC' },
+    });
+    const activity = rows.map(toActivityRow);
+    const performance = computePerformance(activity);
+    await this.balances?.record([account]);
+    const snapshots = (await this.balances?.history([account.id]) ?? []).map((s) => ({ date: s.date, balance: Number(s.balance) }));
+    const today = this.today();
+    const { from, to } = periodRange(period, today);
+    const { byMonth, series, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
+    return {
+      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth,
+      holdings: performance.openPositions, unknownBasisSymbols: performance.unknownBasisSymbols, bySymbol: performance.bySymbol,
+    };
+  }
+
+  async portfolio(userId: string, accountId: string, period: PortfolioPeriod): Promise<AccountPortfolio> {
+    const account = await this.accountRepo.findOne({ where: { id: accountId, userId } });
+    if (!account) throw new NotFoundException('Account not found');
+    const link = await this.linkRepo.findOneBy({ bankAccountId: account.id, userId });
+    return this.portfolioOf(userId, account, link, period);
+  }
+
+  async portfolioForProject(userId: string, projectId: string, period: PortfolioPeriod): Promise<ProjectPortfolio> {
+    const project = await this.projectRepo.findOne({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException('Project not found');
+    const ordered = await this.followed(userId, project.id);
+    const accounts: AccountPortfolio[] = [];
+    for (const { link, account } of ordered) accounts.push(await this.portfolioOf(userId, account, link, period));
+    return { project: { id: project.id, name: project.name }, period, accounts, combined: combinePortfolios(accounts) };
+  }
+
+  /** The accounts a project follows, in link order, each with its link. */
+  private async followed(userId: string, projectId: string): Promise<{ link: ProjectAccount; account: BankAccount }[]> {
+    const links = await this.linkRepo.find({ where: { projectId, userId }, order: { createdAt: 'ASC' } });
+    const accounts = links.length
+      ? await this.accountRepo.find({ where: { id: In(links.map((l) => l.bankAccountId)), userId } })
+      : [];
+    return links
+      .map((l) => ({ link: l, account: accounts.find((a) => a.id === l.bankAccountId) }))
+      .filter((x): x is { link: ProjectAccount; account: BankAccount } => !!x.account);
+  }
+
   /** Performance of one of the caller's accounts over its whole history. */
   async performance(userId: string, accountId: string): Promise<AccountPerformance> {
     const account = await this.accountRepo.findOne({ where: { id: accountId, userId } });
@@ -105,13 +174,7 @@ export class InvestmentsService {
   async performanceForProject(userId: string, projectId: string): Promise<ProjectPerformance> {
     const project = await this.projectRepo.findOne({ where: { id: projectId, userId } });
     if (!project) throw new NotFoundException('Project not found');
-    const links = await this.linkRepo.find({ where: { projectId: project.id, userId }, order: { createdAt: 'ASC' } });
-    const accounts = links.length
-      ? await this.accountRepo.find({ where: { id: In(links.map((l) => l.bankAccountId)), userId } })
-      : [];
-    const ordered = links
-      .map((l) => ({ link: l, account: accounts.find((a) => a.id === l.bankAccountId) }))
-      .filter((x): x is { link: ProjectAccount; account: BankAccount } => !!x.account);
+    const ordered = await this.followed(userId, project.id);
     const parts: AccountPerformance[] = [];
     for (const { link, account } of ordered) parts.push(await this.summarize(userId, account, link));
     const label = (a: AccountRef) => ordered.filter((o) => o.account.bankName === a.bankName).length > 1 ? `${a.bankName} · ${a.accountName}` : a.bankName;

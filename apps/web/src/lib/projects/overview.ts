@@ -22,6 +22,8 @@ export interface OverviewProject {
 
 /** Realized trading numbers a trading card adds once the performance request lands. */
 export interface TradingHeadline { realizedPnl: number; winRate: number | null; closed: number }
+/** Value, YTD gain and YTD net deposits an investing card adds once the portfolio request lands (lib/projects/investing.ts). */
+export interface InvestingHeadline { value: number; gain: number | null; added: number; startValue: number | null }
 
 export interface Figure {
   label: string;
@@ -68,9 +70,26 @@ export function projectNet(p: OverviewProject): number {
   return cents(p.income - p.expenses - (Number(p.purchasePrice) || 0));
 }
 
-/** Three figures per card: what a vehicle, a business and a trading account each care about. */
-export function headlineFigures(p: OverviewProject, trading?: TradingHeadline | null): Figure[] {
+/** Three figures per card: what a vehicle, a business, a trading account and a long-term portfolio each care about. */
+export function headlineFigures(p: OverviewProject, trading?: TradingHeadline | null, investing?: InvestingHeadline | null): Figure[] {
   const sold = p.status === 'sold';
+  if (p.type === 'investing') {
+    const accounts = p.accounts?.length ?? 0;
+    if (accounts === 0) {
+      return [
+        { label: 'Value', value: '—', tone: 'flat' },
+        { label: 'Gain YTD', value: '—', tone: 'flat' },
+        { label: 'Accounts', value: 'None yet', tone: 'flat' },
+      ];
+    }
+    const gain = investing?.gain ?? null;
+    const added = investing?.added ?? 0;
+    return [
+      { label: 'Value', value: investing ? money(investing.value) : '…', tone: 'flat' },
+      { label: 'Gain YTD', value: gain == null ? '—' : money(gain, true), tone: gain == null ? 'flat' : tone(gain) },
+      { label: added < 0 ? 'Taken out YTD' : 'Added YTD', value: investing ? money(added, true) : '…', tone: 'flat' },
+    ];
+  }
   if (p.type === 'trading') {
     const accounts = p.accounts?.length ?? 0;
     if (trading && accounts > 0) {

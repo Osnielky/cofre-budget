@@ -42,6 +42,18 @@ export interface ProjectCategoryDto {
   description?: string | null;
 }
 
+/** Where a followed account goes: an existing project of a following type, or a brand-new one. */
+export interface MoveAccountDto {
+  targetProjectId?: string;
+  newProject?: { name: string; type: FollowingType };
+}
+
+/** Project types that follow investment accounts: a trading project reads them for
+    trade performance, an investing project for value growth. */
+export const FOLLOWING_TYPES = ['trading', 'investing'] as const;
+export type FollowingType = (typeof FOLLOWING_TYPES)[number];
+export const isFollowingType = (type: string | null | undefined): type is FollowingType => (FOLLOWING_TYPES as readonly string[]).includes(type ?? '');
+
 export interface ManualAccountDto {
   name: string;
   firm: string;
@@ -169,11 +181,11 @@ export class ProjectsService {
     return links.filter((l) => l.bankAccount).map((l) => this.toLinked(l));
   }
 
-  private async tradingProject(projectId: string, userId: string): Promise<Project> {
+  private async followingProject(projectId: string, userId: string): Promise<Project> {
     const project = await this.repo.findOneBy({ id: projectId });
     if (!project) throw new NotFoundException();
     if (project.userId !== userId) throw new ForbiddenException();
-    if (project.type !== 'trading') throw new BadRequestException('Only a trading project follows accounts');
+    if (!isFollowingType(project.type)) throw new BadRequestException('Only a trading or investing project follows accounts');
     return project;
   }
 
@@ -191,7 +203,7 @@ export class ProjectsService {
 
   /** Create an investment account the user is not connected to (a prop-firm combine) and follow it. */
   async addManualAccount(projectId: string, userId: string, dto: ManualAccountDto): Promise<LinkedAccount> {
-    const project = await this.tradingProject(projectId, userId);
+    const project = await this.followingProject(projectId, userId);
     const name = (dto.name ?? '').trim(), firm = (dto.firm ?? '').trim();
     if (!name || !firm) throw new BadRequestException('Firm and account name are required');
     const meta: TradingAccountMeta = {
@@ -209,7 +221,7 @@ export class ProjectsService {
   }
 
   async updateAccountMeta(projectId: string, accountId: string, userId: string, patch: Partial<TradingAccountMeta>): Promise<LinkedAccount> {
-    await this.tradingProject(projectId, userId);
+    await this.followingProject(projectId, userId);
     const link = await this.linkRepo.findOne({ where: { projectId, bankAccountId: accountId, userId }, relations: ['bankAccount'] });
     if (!link) throw new NotFoundException('That account is not part of this project');
     this.validateMeta(patch);
@@ -224,11 +236,42 @@ export class ProjectsService {
 
   /** Stop following an account. The bank account itself is never deleted; attributions to it are cleared. */
   async removeAccount(projectId: string, accountId: string, userId: string): Promise<void> {
-    await this.tradingProject(projectId, userId);
+    await this.followingProject(projectId, userId);
     const link = await this.linkRepo.findOneBy({ projectId, bankAccountId: accountId, userId });
     if (!link) throw new NotFoundException('That account is not part of this project');
     await this.txRepo.update({ projectId, tradingAccountId: accountId }, { tradingAccountId: null });
     await this.linkRepo.remove(link);
+  }
+
+  /** Move a followed account to another following project (or a new one): the link
+      row keeps its metadata, attributions to the account under the source project are
+      cleared (that money is no longer explained there). Returns the target project. */
+  async moveAccount(projectId: string, accountId: string, userId: string, dto: MoveAccountDto): Promise<ProjectWithStats> {
+    const source = await this.followingProject(projectId, userId);
+    const link = await this.linkRepo.findOneBy({ projectId, bankAccountId: accountId, userId });
+    if (!link) throw new NotFoundException('That account is not part of this project');
+
+    let target: Project;
+    if (dto.newProject) {
+      const name = (dto.newProject.name ?? '').trim();
+      if (!name) throw new BadRequestException('The new project needs a name');
+      if (!isFollowingType(dto.newProject.type)) throw new BadRequestException('A new project that follows an account must be a trading or investing project');
+      target = await this.repo.save(this.repo.create({
+        userId, name, type: dto.newProject.type, purchasePrice: 0, purchaseDate: today(),
+        icon: dto.newProject.type === 'investing' ? '🌱' : '📈', color: dto.newProject.type === 'investing' ? '#22C55E' : '#818CF8',
+      }));
+    } else if (dto.targetProjectId) {
+      if (dto.targetProjectId === source.id) throw new BadRequestException('The account is already in this project');
+      target = await this.followingProject(dto.targetProjectId, userId);
+      if (target.status !== 'active') throw new BadRequestException(`${target.name} is closed — reopen it first`);
+    } else {
+      throw new BadRequestException('Pick a project to move the account to, or name a new one');
+    }
+
+    await this.txRepo.update({ projectId: source.id, tradingAccountId: accountId }, { tradingAccountId: null });
+    link.projectId = target.id;
+    await this.linkRepo.save(link);
+    return this.withStats(target);
   }
 
   /* Sync the project's followed accounts to `ids`. Links that stay keep their
@@ -236,10 +279,11 @@ export class ProjectsService {
      prop-firm evaluation, new connected ones as an active broker. */
   private async replaceLinks(project: Project, userId: string, ids: string[]): Promise<void> {
     const unique = [...new Set(ids)];
+    if (unique.length && !isFollowingType(project.type)) throw new BadRequestException('Only a trading or investing project follows accounts');
     const accounts = unique.length ? await this.accountRepo.find({ where: { id: In(unique), userId } }) : [];
     if (accounts.length !== unique.length) throw new BadRequestException('Linked account not found');
     const wrongType = accounts.find((a) => a.accountType !== 'investment');
-    if (wrongType) throw new BadRequestException(`"${wrongType.accountName}" is not an investment account — only brokerage, IRA and futures accounts can feed a trading project`);
+    if (wrongType) throw new BadRequestException(`"${wrongType.accountName}" is not an investment account — only brokerage, IRA and futures accounts can feed a trading or investing project`);
     const taken = unique.length ? await this.linkRepo.find({ where: { bankAccountId: In(unique) } }) : [];
     const other = taken.find((t) => t.projectId !== project.id);
     if (other) throw new BadRequestException('That account already feeds another project — unlink it there first');
@@ -254,13 +298,14 @@ export class ProjectsService {
     const have = new Set(current.map((l) => l.bankAccountId));
     const fresh = unique.filter((id) => !have.has(id)).map((bankAccountId) => {
       const a = accounts.find((x) => x.id === bankAccountId)!;
-      return this.linkRepo.create({ userId, projectId: project.id, bankAccountId, ...this.defaultMeta(a) });
+      return this.linkRepo.create({ userId, projectId: project.id, bankAccountId, ...this.defaultMeta(a, project) });
     });
     if (fresh.length) await this.linkRepo.save(fresh);
   }
 
-  private defaultMeta(a: BankAccount): TradingAccountMeta {
-    const manual = a.provider === 'manual';
+  /** A manual account on a trading project is a prop-firm evaluation; on an investing project every account is a broker. */
+  private defaultMeta(a: BankAccount, project: Pick<Project, 'type'>): TradingAccountMeta {
+    const manual = a.provider === 'manual' && project.type === 'trading';
     return { kind: manual ? 'prop_firm' : 'broker', status: manual ? 'evaluation' : 'active', firm: manual ? a.bankName : null, accountSize: null, startedAt: null, endedAt: null, notes: null };
   }
 

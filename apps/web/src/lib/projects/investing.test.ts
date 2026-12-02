@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { PERIOD_TABS, headlineLines, investingHeadline, periodCaption, tileTone, unknownBasisNotice, type PeriodFigures } from './investing';
+
+const base: PeriodFigures = {
+  from: '2026-01-01', to: '2026-11-18', startValue: 30000, firstKnownDate: '2025-06-01', endValue: 37800,
+  contributions: 5000, withdrawals: 500, netDeposits: 4500, gain: 3300, realized: 2400, income: 14.37, fees: 0.36, unrealized: 886, unknownBasisProceeds: 0,
+};
+
+describe('PERIOD_TABS', () => {
+  it('offers the four periods in order', () => {
+    expect(PERIOD_TABS.map((t) => t.id)).toEqual(['month', 'ytd', '12m', 'all']);
+  });
+});
+
+describe('periodCaption', () => {
+  it('names the span the figures cover', () => {
+    expect(periodCaption(base)).toBe('Jan 1 – Nov 18, 2026');
+    expect(periodCaption({ ...base, from: '2025-12-01' })).toBe('Dec 1, 2025 – Nov 18, 2026');
+  });
+});
+
+describe('headlineLines', () => {
+  it('reads top to bottom: value start → end, what you added, the gain', () => {
+    const lines = headlineLines(base);
+    expect(lines.value).toEqual({ label: 'Account value', from: '$30,000', to: '$37,800' });
+    expect(lines.moved).toEqual({ label: 'You added', value: '+$4,500', detail: '$5,000 in · $500 out' });
+    expect(lines.result).toEqual({ label: 'Gain', value: '+$3,300', tone: 'up', pct: '+11.0%', note: null });
+  });
+  it('a loss and a net withdrawal read the other way', () => {
+    const lines = headlineLines({ ...base, endValue: 29000, contributions: 0, withdrawals: 2000, netDeposits: -2000, gain: 1000 });
+    expect(lines.moved).toEqual({ label: 'You took out', value: '-$2,000', detail: '$0 in · $2,000 out' });
+    const loss = headlineLines({ ...base, endValue: 33000, gain: -1500 });
+    expect(loss.result).toMatchObject({ label: 'Loss', value: '-$1,500', tone: 'down', pct: '-5.0%' });
+  });
+  it('without a start value the result says where the history begins', () => {
+    const lines = headlineLines({ ...base, startValue: null, gain: null, unrealized: null, firstKnownDate: '2026-11-10' });
+    expect(lines.value).toEqual({ label: 'Account value', from: null, to: '$37,800' });
+    expect(lines.result).toEqual({ label: 'Gain', value: '—', tone: 'flat', pct: null, note: 'Value history starts Nov 10, 2026 — the gain for this period is known from the next one on.' });
+  });
+  it('without any history at all it says a first sync records it', () => {
+    const lines = headlineLines({ ...base, startValue: null, gain: null, unrealized: null, firstKnownDate: null });
+    expect(lines.result.note).toBe('No value history yet — today\'s balance is recorded from now on.');
+  });
+  it('a zero start value has no percentage', () => {
+    expect(headlineLines({ ...base, startValue: 0, gain: 100 }).result.pct).toBeNull();
+  });
+});
+
+describe('tileTone', () => {
+  it('colours gains green, losses rose, and fees always rose when non-zero', () => {
+    expect(tileTone(10)).toBe('var(--color-green)');
+    expect(tileTone(-10)).toBe('var(--color-rose)');
+    expect(tileTone(0)).toBe('var(--color-text-primary)');
+    expect(tileTone(null)).toBe('var(--color-text-muted)');
+    expect(tileTone(3, 'cost')).toBe('var(--color-rose)');
+    expect(tileTone(0, 'cost')).toBe('var(--color-text-primary)');
+  });
+});
+
+describe('unknownBasisNotice', () => {
+  it('is null without unknown-cost sells', () => {
+    expect(unknownBasisNotice([], 0)).toBeNull();
+  });
+  it('names the symbols and the proceeds', () => {
+    expect(unknownBasisNotice(['SOXL', 'META'], 1234.5)).toBe('Some sells of META and SOXL had no matching purchase in Cofre\'s history, so their $1,234.50 of proceeds are not counted as gains. Only Plaid\'s history window is read; buys before it are unknown.');
+    expect(unknownBasisNotice(['SOXL'], 160)).toContain('Some sells of SOXL had');
+  });
+});
+
+describe('investingHeadline', () => {
+  it('reduces a project portfolio to the card figures', () => {
+    expect(investingHeadline({ combined: { period: base } })).toEqual({ value: 37800, gain: 3300, added: 4500, startValue: 30000 });
+    expect(investingHeadline({ combined: { period: { ...base, gain: null, startValue: null } } })).toEqual({ value: 37800, gain: null, added: 4500, startValue: null });
+  });
+});

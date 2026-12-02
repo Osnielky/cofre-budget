@@ -9,9 +9,10 @@ type AccountPerf = ProjectPerformance['accounts'][number];
 
 /* Level 2: one account. Back bar with the other accounts, the header with its
    status, cash tiles and money list for prop firms, and the engine panels. */
-export default function AccountView({ projectId, data, account, onBack, onSwitch, onChanged }: {
+export default function AccountView({ projectId, data, account, onBack, onSwitch, onChanged, onMoved }: {
   projectId: string; data: ProjectPerformance; account: AccountPerf;
   onBack: () => void; onSwitch: (id: string) => void; onChanged: () => Promise<void>;
+  onMoved?: (target: { id: string; type: string }) => Promise<void>;
 }) {
   const others = sortAccounts(data.accounts.filter((a) => a.account.id !== account.account.id));
   const prop = account.meta.kind === 'prop_firm';
@@ -37,7 +38,7 @@ export default function AccountView({ projectId, data, account, onBack, onSwitch
         )}
       </div>
 
-      <AccountHeader key={account.account.id} projectId={projectId} account={account.account} meta={account.meta} onChanged={onChanged} onRemoved={async () => { await onChanged(); onBack(); }} />
+      <AccountHeader key={account.account.id} projectId={projectId} account={account.account} meta={account.meta} onChanged={onChanged} onRemoved={async () => { await onChanged(); onBack(); }} onMoved={onMoved} />
 
       {prop && account.cash && <CashTiles cash={account.cash} platformPnl={account.netResult} hasTrades={hasTrades} />}
 

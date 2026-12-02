@@ -70,6 +70,8 @@ export interface SymbolSummary {
   openQuantity: number;
   avgCost: number | null;
   costBasis: number;
+  /** A plain sell of this symbol found no purchase in the history (see `unknownBasisProceeds`). */
+  unknownBasis: boolean;
 }
 
 export interface OpenPosition {
@@ -133,12 +135,19 @@ export interface PerformanceSummary {
   recentClosed: ClosedTrade[];
   /** Deposits and withdrawals, most recent first, capped at 20. */
   cashFlows: CashFlow[];
+  /** Proceeds (net of their fee share) of plain sells that exceeded the long position
+      without being short sales — shares bought before Cofre's history begins. Not a
+      gain: the cost is unknown, so nothing is realized and no position is opened. */
+  unknownBasisProceeds: number;
+  unknownBasisSymbols: string[];
 }
 
 /** 0 for buys and everything else, 1 for sells — the same-day tie-break. */
 const sideRank = (r: ActivityRow) => (Number(r.quantity) || 0) < 0 ? 1 : 0;
 const cents = (n: number) => Math.round(n * 100) / 100 + 0; // + 0 turns -0 into 0
 const sign = (n: number) => (n < 0 ? -1 : 1);
+/** Plaid marks a short sale in the subtype ("sell short"); a plain "sell" never opens a short. */
+const isShortSale = (r: Pick<ActivityRow, 'subtype'>) => (r.subtype ?? '').toLowerCase().includes('short');
 
 export function computePerformance(input: ActivityRow[]): PerformanceSummary {
   /* Plaid gives a date, never a time. Same-day rows keep their input order except
@@ -152,7 +161,8 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
   const months = new Map<string, MonthSummary>();
   const closed: ClosedTrade[] = [];
   const cashFlows: CashFlow[] = [];
-  let realizedPnl = 0, fees = 0, income = 0, contributions = 0, withdrawals = 0, tradeRows = 0;
+  const unknownBasisSymbols = new Set<string>();
+  let realizedPnl = 0, fees = 0, income = 0, contributions = 0, withdrawals = 0, tradeRows = 0, unknownBasisProceeds = 0;
 
   const month = (date: string) => {
     const key = date.slice(0, 7);
@@ -209,8 +219,15 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
       if (Math.abs(lot.qty) < 1e-9) book.shift();
     }
     const openFraction = Math.abs(remaining) / Math.abs(qty);
-    if (remaining !== 0) {
-      /* Opening fees raise a long's cost per unit and lower a short's credit per unit. */
+    if (remaining < 0 && kind === 'trade' && !isShortSale(row)) {
+      /* A plain sell past the long position: the shares were bought before the history
+         begins. Their cost is unknown, so the proceeds are reported apart — never a
+         realized gain, never a phantom short for the next buy to "cover". */
+      unknownBasisProceeds += price * Math.abs(remaining) - rowFees * openFraction;
+      unknownBasisSymbols.add(symbol);
+    } else if (remaining !== 0 && (kind === 'trade' || remaining > 0)) {
+      /* Opening fees raise a long's cost per unit and lower a short's credit per unit.
+         A security transfer out past the position just drops the excess. */
       const perUnitFees = (rowFees * openFraction) / Math.abs(remaining);
       book.push({ qty: remaining, cost: remaining > 0 ? price + perUnitFees : price - perUnitFees, date: row.date });
     }
@@ -254,7 +271,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
   openPositions.sort((a, b) => b.costBasis - a.costBasis);
 
   const bySymbol: SymbolSummary[] = [];
-  const symbols = new Set([...symbolStats.keys(), ...openPositions.map((p) => p.symbol)]);
+  const symbols = new Set([...symbolStats.keys(), ...openPositions.map((p) => p.symbol), ...unknownBasisSymbols]);
   for (const symbol of symbols) {
     const s = symbolStats.get(symbol) ?? { realized: 0, closedTrades: 0, wins: 0 };
     const pos = openPositions.find((p) => p.symbol === symbol);
@@ -262,6 +279,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
       symbol, name: names.get(symbol) ?? null, realized: cents(s.realized), closedTrades: s.closedTrades, wins: s.wins,
       openQuantity: pos ? (pos.side === 'long' ? pos.quantity : -pos.quantity) : 0,
       avgCost: pos ? pos.avgCost : null, costBasis: pos ? pos.costBasis : 0,
+      unknownBasis: unknownBasisSymbols.has(symbol),
     });
   }
   bySymbol.sort((a, b) => Math.abs(b.realized) - Math.abs(a.realized) || b.costBasis - a.costBasis || a.symbol.localeCompare(b.symbol));
@@ -303,6 +321,8 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
     openPositions,
     recentClosed: [...closed].reverse().slice(0, 20),
     cashFlows: cashFlows.reverse().slice(0, 20),
+    unknownBasisProceeds: cents(unknownBasisProceeds),
+    unknownBasisSymbols: [...unknownBasisSymbols].sort(),
   };
 }
 
@@ -328,10 +348,11 @@ export function mergePerformance(parts: { label: string; summary: PerformanceSum
 
   const bySymbolMap = new Map<string, SymbolSummary & { costTimesQty: number }>();
   for (const s of sums) for (const sym of s.bySymbol) {
-    const cur = bySymbolMap.get(sym.symbol) ?? { symbol: sym.symbol, name: sym.name, realized: 0, closedTrades: 0, wins: 0, openQuantity: 0, avgCost: null, costBasis: 0, costTimesQty: 0 };
+    const cur = bySymbolMap.get(sym.symbol) ?? { symbol: sym.symbol, name: sym.name, realized: 0, closedTrades: 0, wins: 0, openQuantity: 0, avgCost: null, costBasis: 0, costTimesQty: 0, unknownBasis: false };
     cur.name ??= sym.name;
     cur.realized += sym.realized; cur.closedTrades += sym.closedTrades; cur.wins += sym.wins;
     cur.openQuantity += sym.openQuantity; cur.costBasis += sym.costBasis;
+    cur.unknownBasis = cur.unknownBasis || sym.unknownBasis;
     bySymbolMap.set(sym.symbol, cur);
   }
   const bySymbol: SymbolSummary[] = [...bySymbolMap.values()].map(({ costTimesQty: _c, ...sym }) => ({
@@ -376,5 +397,7 @@ export function mergePerformance(parts: { label: string; summary: PerformanceSum
       grossWin, grossLoss, largestWin, largestLoss,
     },
     bySymbol, byMonth, openPositions, recentClosed, cashFlows,
+    unknownBasisProceeds: sum((s) => s.unknownBasisProceeds),
+    unknownBasisSymbols: [...new Set(sums.flatMap((s) => s.unknownBasisSymbols))].sort(),
   };
 }

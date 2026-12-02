@@ -251,6 +251,31 @@ count, stat and Ask Cofre's default list (`lib/transactions/trades.ts`).
   each once) before inserting. Until then the review dialog's merge is safe for
   checking / credit only; a brokerage with imported trades should be cleared first.
 
+## Investing projects follow-ups (2026-12-02)
+
+Spec: [docs/superpowers/specs/2026-12-02-investing-projects-design.md](superpowers/specs/2026-12-02-investing-projects-design.md).
+Shipped: the `investing` project type, `GET /investments/portfolio`, per-account
+balance history (`account_balance_snapshots`), the account move endpoint and the
+engine fix for sells with no purchase in the history.
+
+- **Stock splits.** A reverse split with no Plaid `transfer` row (the owner's SOXS,
+  Dec 2025 → Nov 2026) leaves the lots at the old share count and price, so the
+  position and realized P&L for that symbol are wrong until the lots are re-based.
+  Options: read Plaid's `transfer` / `adjustment` subtypes when the institution
+  sends them, or a manual "record a split" action on the holding (ratio + date)
+  that rewrites the lots. The balance-based headline is unaffected.
+- **Symbol tagging for rows with no symbol** (manual / CSV investment rows): let the
+  user set symbol, quantity and price on a row so the engine can read it.
+- **Plaid Holdings** for live prices → unrealized P&L per holding and a value curve
+  that does not depend on the daily balance snapshot (the Elite candidate).
+- **Backfill the balance history** from the net-worth snapshots' dates for users
+  who had a single investment account (its balance can be inferred when it was
+  the only account of its type) — or accept that history starts on ship day.
+- **Period-granular unknown-cost proceeds**: the engine reports the whole-history
+  figure; a month bucket would let the notice say how much fell in the period.
+- **Move the followed account from Settings → Bank Accounts** too (today only
+  from the project's account header).
+
 ## Ask Cofre advisor follow-ups (2026-11-05)
 
 Shipped: advisor-scoped system prompt (declines anything that is not this

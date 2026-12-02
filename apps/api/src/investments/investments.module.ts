@@ -6,9 +6,10 @@ import { Project } from '../projects/project.entity';
 import { ProjectAccount } from '../projects/project-account.entity';
 import { InvestmentsService } from './investments.service';
 import { InvestmentsController } from './investments.controller';
+import { BalanceHistoryModule } from '../bank-accounts/balance-history.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Transaction, BankAccount, Project, ProjectAccount])],
+  imports: [TypeOrmModule.forFeature([Transaction, BankAccount, Project, ProjectAccount]), BalanceHistoryModule],
   controllers: [InvestmentsController],
   providers: [InvestmentsService],
   exports: [InvestmentsService],

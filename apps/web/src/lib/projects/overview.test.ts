@@ -61,6 +61,23 @@ describe('headlineFigures', () => {
   });
 });
 
+describe('headlineFigures — investing', () => {
+  it('shows value, the period gain and what was added once the portfolio is known', () => {
+    const p = project({ type: 'investing', accounts: [{ id: 'a' }] });
+    expect(headlineFigures(p, null, { value: 37800, gain: 3300, added: 4500, startValue: 30000 }).map((f) => [f.label, f.value, f.tone])).toEqual([
+      ['Value', '$37,800', 'flat'], ['Gain YTD', '+$3,300', 'up'], ['Added YTD', '+$4,500', 'flat'],
+    ]);
+    expect(headlineFigures(p, null, { value: 37800, gain: -200, added: -1000, startValue: 39000 })[1]).toEqual({ label: 'Gain YTD', value: '-$200', tone: 'down' });
+    expect(headlineFigures(p, null, { value: 37800, gain: -200, added: -1000, startValue: 39000 })[2]).toEqual({ label: 'Taken out YTD', value: '-$1,000', tone: 'flat' });
+  });
+  it('without a start value the gain reads as unknown, and without accounts it asks for one', () => {
+    const p = project({ type: 'investing', accounts: [{ id: 'a' }] });
+    expect(headlineFigures(p, null, { value: 37800, gain: null, added: 0, startValue: null })[1]).toEqual({ label: 'Gain YTD', value: '—', tone: 'flat' });
+    expect(headlineFigures({ ...p, accounts: [] }, null, null).map((f) => f.label)).toEqual(['Value', 'Gain YTD', 'Accounts']);
+    expect(headlineFigures({ ...p, accounts: [] }, null, null)[2].value).toBe('None yet');
+  });
+});
+
 describe('sparklinePoints', () => {
   it('accumulates monthly net and is empty when nothing moved', () => {
     expect(sparklinePoints([{ net: 100 }, { net: -30 }, { net: 0 }, { net: 50 }])).toEqual([100, 70, 70, 120]);

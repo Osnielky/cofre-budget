@@ -1,9 +1,10 @@
-import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Transaction } from '../transactions/transaction.entity';
 import { BankAccountsService } from '../bank-accounts/bank-accounts.service';
+import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
 import { isLiabilityType } from '../bank-accounts/account-types';
 import { DebtsService } from '../debts/debts.service';
 import { NET_WORTH_TARGET, computeGoalProgress, toDateOnly } from './net-worth-goal.math';
@@ -30,6 +31,7 @@ export class NetWorthGoalService {
     @InjectRepository(Transaction) private transactions: Repository<Transaction>,
     private bankAccounts: BankAccountsService,
     private debts: DebtsService,
+    @Optional() private balances?: BalanceHistoryService,
   ) {}
 
   private async currentNetWorth(userId: string): Promise<{ value: number; hasData: boolean }> {
@@ -37,6 +39,9 @@ export class NetWorthGoalService {
       this.bankAccounts.findAllByUser(userId),
       this.debts.findAll(userId),
     ]);
+    /* The same moment the net-worth snapshot is taken, every account's balance is
+       recorded too — that is what gives manual accounts a daily value history. */
+    await this.balances?.record(accounts);
     const assetAccts = accounts.filter((a) => !isLiabilityType(a.accountType));
     const liabAccts = accounts.filter((a) => isLiabilityType(a.accountType));
     const openDebts = debts.filter((d) => d.status === 'open');

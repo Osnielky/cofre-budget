@@ -15,7 +15,7 @@
 export type ProjectStatus = 'active' | 'sold' | 'terminated';
 
 export const SELLABLE_TYPES = ['vehicle', 'property', 'other'];
-export const TERMINABLE_TYPES = ['business', 'service', 'trading'];
+export const TERMINABLE_TYPES = ['business', 'service', 'trading', 'investing'];
 
 const STATUSES: ProjectStatus[] = ['active', 'sold', 'terminated'];
 

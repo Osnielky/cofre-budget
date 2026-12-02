@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { InvestmentsService } from './investments.service';
+import { PORTFOLIO_PERIODS, type PortfolioPeriod } from './portfolio';
 
 /* Trading performance is derived from data the user already pays for, so it is
    open to every plan. Only the live value of open positions (Plaid Holdings) is
@@ -15,6 +16,16 @@ export class InvestmentsController {
   performance(@Query('accountId') accountId: string | undefined, @Query('projectId') projectId: string | undefined, @Request() req: any) {
     if (projectId) return this.service.performanceForProject(req.user.id, projectId);
     if (accountId) return this.service.performance(req.user.id, accountId);
+    throw new BadRequestException('accountId or projectId is required');
+  }
+
+  /** Value growth for an investing project (or one account): `?period=` month · ytd (default) · 12m · all. */
+  @Get('portfolio')
+  portfolio(@Query('accountId') accountId: string | undefined, @Query('projectId') projectId: string | undefined, @Query('period') period: string | undefined, @Request() req: any) {
+    const p: PortfolioPeriod = (PORTFOLIO_PERIODS as string[]).includes(period ?? '') ? (period as PortfolioPeriod) : 'ytd';
+    if (period && p !== period) throw new BadRequestException(`period must be one of ${PORTFOLIO_PERIODS.join(', ')}`);
+    if (projectId) return this.service.portfolioForProject(req.user.id, projectId, p);
+    if (accountId) return this.service.portfolio(req.user.id, accountId, p);
     throw new BadRequestException('accountId or projectId is required');
   }
 }

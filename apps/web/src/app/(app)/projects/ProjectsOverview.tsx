@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { isClosed } from '@/lib/projects/closure';
-import { headlineFigures, money, portfolioTotals, relativeDay, sparklinePoints, type OverviewProject, type TradingHeadline } from '@/lib/projects/overview';
+import { headlineFigures, money, portfolioTotals, relativeDay, sparklinePoints, type InvestingHeadline, type OverviewProject, type TradingHeadline } from '@/lib/projects/overview';
+import { investingHeadline } from '@/lib/projects/investing';
 import { Stagger, StaggerItem } from '@/components/motion/stagger';
 import StatTile from '@/components/StatTile';
 
@@ -66,8 +67,28 @@ function useTradingHeadline(p: OverviewCardProject): TradingHeadline | null {
   }, [p.id, wanted]);
   return wanted ? value : null;
 }
+/* One portfolio request (YTD) per investing project, shared across re-renders. */
+const investingCache = new Map<string, Promise<InvestingHeadline | null>>();
+function useInvestingHeadline(p: OverviewCardProject): InvestingHeadline | null {
+  const [value, setValue] = useState<InvestingHeadline | null>(null);
+  const wanted = p.type === 'investing' && (p.accounts?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    let req = investingCache.get(p.id);
+    if (!req) {
+      req = fetch(`${API}/investments/portfolio?projectId=${encodeURIComponent(p.id)}&period=ytd`, { credentials: 'include' })
+        .then(async (r) => (r.ok ? investingHeadline(await r.json()) : null))
+        .catch(() => null);
+      investingCache.set(p.id, req);
+    }
+    req.then((v) => { if (!cancelled) setValue(v); });
+    return () => { cancelled = true; };
+  }, [p.id, wanted]);
+  return wanted ? value : null;
+}
 /** Call after a project changes so its card re-fetches. */
-export function invalidateTradingHeadline(projectId: string) { tradingCache.delete(projectId); }
+export function invalidateTradingHeadline(projectId: string) { tradingCache.delete(projectId); investingCache.delete(projectId); }
 
 export default function ProjectsOverview({ projects, loading, showClosed, onToggleClosed, onOpen, onCreate, typeLabel }: Props) {
   const totals = portfolioTotals(projects);
@@ -125,7 +146,8 @@ function ProjectCard({ p, onOpen, typeLabel }: { p: OverviewCardProject; onOpen:
   const sold = p.status === 'sold';
   const closed = isClosed(p.status);
   const trading = useTradingHeadline(p);
-  const figures = headlineFigures(p, trading);
+  const investing = useInvestingHeadline(p);
+  const figures = headlineFigures(p, trading, investing);
   const points = sparklinePoints(p.monthly);
 
   return (
@@ -166,12 +188,15 @@ function ProjectCard({ p, onOpen, typeLabel }: { p: OverviewCardProject; onOpen:
       </div>
 
       <div className="flex items-center justify-between text-fine" style={{ color: 'var(--color-text-muted)' }}>
-        <span className="truncate">{p.txCount} transaction{p.txCount === 1 ? '' : 's'}{p.description ? ` · ${p.description}` : ''}</span>
+        <span className="truncate">{p.type === 'investing' ? accountsLabel(p.accounts?.length ?? 0) : `${p.txCount} transaction${p.txCount === 1 ? '' : 's'}`}{p.description ? ` · ${p.description}` : ''}</span>
         <span className="shrink-0 ml-2">{relativeDay(p.lastActivity)}</span>
       </div>
     </button>
   );
 }
+
+/** An investing card follows accounts rather than filing transactions. */
+const accountsLabel = (n: number) => (n === 0 ? 'No account followed' : `${n} account${n === 1 ? '' : 's'} followed`);
 
 /* Six-month cumulative net. Green when it ends above where it started, rose below. */
 function Sparkline({ points, color }: { points: number[]; color: string }) {

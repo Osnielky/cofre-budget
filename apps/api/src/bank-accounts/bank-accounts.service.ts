@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BankAccount } from './bank-account.entity';
@@ -7,6 +7,7 @@ import { PlaidItem } from '../plaid/plaid-item.entity';
 import { PlaidService } from '../plaid/plaid.service';
 import { CreateBankAccountDto, BANK_ACCOUNT_FIELDS } from './dto/create-bank-account.dto';
 import { pickFields } from '../common/http/pick-fields';
+import { BalanceHistoryService } from './balance-history.service';
 
 /** Everyone has some cash. New users get this account on their first visit; the
  *  balance stays $0 until they type what they have on hand. */
@@ -24,6 +25,7 @@ export class BankAccountsService {
     @InjectRepository(PlaidItem)
     private plaidItemRepo: Repository<PlaidItem>,
     private plaidService: PlaidService,
+    @Optional() private balances?: BalanceHistoryService,
   ) {}
 
   /** Number of transactions booked to this account (ownership-checked). */
@@ -70,9 +72,10 @@ export class BankAccountsService {
     return this.repo.count({ where: { userId } });
   }
 
-  create(userId: string, dto: CreateBankAccountDto): Promise<BankAccount> {
-    const account = this.repo.create({ ...pickFields(dto, BANK_ACCOUNT_FIELDS), userId });
-    return this.repo.save(account);
+  async create(userId: string, dto: CreateBankAccountDto): Promise<BankAccount> {
+    const account = await this.repo.save(this.repo.create({ ...pickFields(dto, BANK_ACCOUNT_FIELDS), userId }));
+    await this.balances?.record([account]);
+    return account;
   }
 
   async update(id: string, userId: string, dto: Partial<CreateBankAccountDto>): Promise<BankAccount> {
@@ -80,7 +83,9 @@ export class BankAccountsService {
     if (!account) throw new NotFoundException();
     if (account.userId !== userId) throw new ForbiddenException();
     Object.assign(account, pickFields(dto, BANK_ACCOUNT_FIELDS));
-    return this.repo.save(account);
+    const saved = await this.repo.save(account);
+    if (dto.balance !== undefined) await this.balances?.record([saved]);
+    return saved;
   }
 
   async remove(id: string, userId: string, deleteTransactions = false): Promise<void> {

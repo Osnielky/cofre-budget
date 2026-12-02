@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import ProjectCategoryForm, { ProjectCategoryValues } from './ProjectCategoryForm';
 import TradingAccountsSection from './trading/TradingAccountsSection';
+import InvestingSection from './investing/InvestingSection';
 import AddAccountModal from './trading/AddAccountModal';
 import AccountPicker from './trading/AccountPicker';
 import ProjectsOverview, { invalidateTradingHeadline } from './ProjectsOverview';
@@ -28,6 +29,7 @@ const PROJECT_TYPES: { value: string; label: string; icon: string; placeholder: 
   { value: 'business', label: 'Business', icon: '💼', placeholder: 'e.g. Coffee Shop',           hint: 'Product-based business' },
   { value: 'service',  label: 'Business', icon: '💼', placeholder: 'e.g. Uber, Consulting, Freelance', hint: 'Service-based business' },
   { value: 'trading',  label: 'Trading',  icon: '📈', placeholder: 'e.g. NQ Futures Account',    hint: 'Trading records only' },
+  { value: 'investing', label: 'Investing', icon: '🌱', placeholder: 'e.g. Schwab holdings, Roth IRA', hint: 'Brokerage, IRA, long-term holdings' },
   { value: 'other',    label: 'Other',    icon: '📦', placeholder: 'e.g. Camera Collection',     hint: 'Any investment or project' },
 ];
 
@@ -36,8 +38,12 @@ const MAIN_TYPES = [
   { value: 'property', label: 'Property', icon: '🏠' },
   { value: 'business', label: 'Business', icon: '💼' },
   { value: 'trading',  label: 'Trading',  icon: '📈' },
+  { value: 'investing', label: 'Investing', icon: '🌱' },
   { value: 'other',    label: 'Other',    icon: '📦' },
 ];
+
+/** Project types that follow investment accounts (mirrors FOLLOWING_TYPES in the API). */
+const FOLLOWING_TYPES = new Set(['trading', 'investing']);
 
 const BUSINESS_SUBTYPES = [
   { value: 'business', label: 'Product', icon: '📦', hint: 'Sell physical or digital products' },
@@ -349,8 +355,8 @@ export default function ProjectsPage() {
     try {
       const body = {
         ...form, purchasePrice: parseFloat(form.purchasePrice) || 0, purchaseDate: form.purchaseDate || null,
-        /* Only a trading project follows an account; any other type always clears it. */
-        bankAccountIds: form.type === 'trading' ? form.bankAccountIds : [],
+        /* Only a trading or investing project follows an account; any other type always clears it. */
+        bankAccountIds: FOLLOWING_TYPES.has(form.type) ? form.bankAccountIds : [],
       };
       const url    = editing ? `${API}/projects/${editing.id}` : `${API}/projects`;
       const method = editing ? 'PATCH' : 'POST';
@@ -526,6 +532,16 @@ export default function ProjectsPage() {
     setShowForm(true);
   }
   function closeForm() { setShowForm(false); setEditing(null); setSaving(false); }
+  /* After an account moved projects: both projects changed, so reload the list and open the target. */
+  async function openMovedTarget(target: { id: string; type: string }) {
+    invalidateTradingHeadline(target.id);
+    if (selectedId) invalidateTradingHeadline(selectedId);
+    await loadProjects();
+    setTradingAccountId(null);
+    setSelectedId(target.id);
+    await loadDetail(target.id);
+    setPerfRefresh((n) => n + 1);
+  }
 
   const filtered = allTx.filter((t) =>
     !txSearch || t.name.toLowerCase().includes(txSearch.toLowerCase())
@@ -547,7 +563,7 @@ export default function ProjectsPage() {
 
         {/* Header */}
         <PageHeader sticky="md" className="shrink-0"
-          title="Projects & Assets" subtitle="Track cost basis and P&L — cars, property, businesses, trading accounts." phoneSubtitle={false}
+          title="Projects & Assets" subtitle="Track cost basis and P&L — cars, property, businesses, trading and investing accounts." phoneSubtitle={false}
           actions={<HeaderAction onClick={openCreate} primary label="New project" shortLabel="New" icon={<PlusIcon />} />} />
 
         {/* ── One view at a time: the overview (portfolio strip + a card per project)
@@ -656,6 +672,12 @@ export default function ProjectsPage() {
                             📈 Trading records only
                           </span>
                         )}
+                        {sel.type === 'investing' && (
+                          <span className="text-fine font-bold px-2 py-0.5 rounded-md"
+                            style={{ background: 'color-mix(in srgb, var(--color-green) 14%, transparent)', color: 'var(--color-green)', border: '1px solid color-mix(in srgb, var(--color-green) 35%, transparent)' }}>
+                            🌱 Long-term holdings
+                          </span>
+                        )}
                       </div>
                       {sel.description && (
                         <p className="text-xs mt-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>{sel.description}</p>
@@ -709,11 +731,25 @@ export default function ProjectsPage() {
                         onProjectChanged={async () => { await loadDetail(sel.id); setPerfRefresh((n) => n + 1); }}
                         onEditProject={() => openEdit(sel)}
                         onAddAccount={() => setShowAddAccount(sel.id)}
+                        onMoved={openMovedTarget}
                         refreshKey={perfRefresh}
                       />
                     )}
 
-                    {!(sel.type === 'trading' && tradingAccountId) && (
+                    {/* ── Investing: value growth of the followed accounts ── */}
+                    {sel.type === 'investing' && (
+                      <InvestingSection
+                        project={sel}
+                        accountId={tradingAccountId}
+                        onSelectAccount={setTradingAccountId}
+                        onProjectChanged={async () => { await loadDetail(sel.id); setPerfRefresh((n) => n + 1); }}
+                        onEditProject={() => openEdit(sel)}
+                        onMoved={openMovedTarget}
+                        refreshKey={perfRefresh}
+                      />
+                    )}
+
+                    {!((sel.type === 'trading' && tradingAccountId) || sel.type === 'investing') && (
                     <>
                     {/* P&L breakdown */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1211,10 +1247,25 @@ export default function ProjectsPage() {
                       </p>
                     </div>
                   )}
-                  {form.type === 'trading' && (
+                  {form.type === 'investing' && (
+                    <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-xl"
+                      style={{
+                        background: 'color-mix(in srgb, var(--color-green) 10%, transparent)',
+                        border: '1px solid color-mix(in srgb, var(--color-green) 30%, transparent)',
+                      }}>
+                      <span className="text-base leading-none mt-0.5">🌱</span>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                        <strong style={{ color: 'var(--color-green)' }}>Long-term holdings.</strong>{' '}
+                        Cofre reads the accounts you pick below — their value over time, what you added, dividends and
+                        realized gains — and shows the gain or loss for any period. Nothing is categorized and no
+                        transaction is filed here; your everyday budget is untouched.
+                      </p>
+                    </div>
+                  )}
+                  {FOLLOWING_TYPES.has(form.type) && (
                     <div className="flex flex-col gap-2">
                       <span className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>
-                        Brokerage accounts <span className="normal-case tracking-normal font-medium">(optional · pick as many as trade for this project)</span>
+                        {form.type === 'investing' ? 'Investment accounts' : 'Brokerage accounts'} <span className="normal-case tracking-normal font-medium">{form.type === 'investing' ? '(pick the accounts this project tracks)' : '(optional · pick as many as trade for this project)'}</span>
                       </span>
                       {investmentAccounts.length > 0 && (
                         <div role="group" aria-label="Brokerage accounts this project follows" className="flex flex-col rounded-xl overflow-hidden" style={inputStyle}>
@@ -1234,12 +1285,14 @@ export default function ProjectsPage() {
                       )}
                       <p className="text-fine leading-relaxed" style={{ color: 'var(--color-text-muted)' }}>
                         {investmentAccounts.length === 0
-                          ? 'Connect a brokerage in Settings → Bank Accounts to follow its trades here.'
+                          ? 'Connect a brokerage in Settings → Bank Accounts (or add one by hand there) to follow it here.'
+                          : form.type === 'investing'
+                          ? 'Each account is read on its own and the project adds them up — value, deposits, dividends, gain. An account can only be in one project; move it from the other project if it is already followed.'
                           : 'Each account is analysed on its own and the project adds them up — realized P&L, win rate, open positions. Nothing to categorize.'}
                       </p>
                     </div>
                   )}
-                  {!editing && (
+                  {!editing && form.type !== 'investing' && (
                     <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                       Categories will be pre-filled based on type.
                     </p>
@@ -1259,7 +1312,7 @@ export default function ProjectsPage() {
                 </div>
 
                 {/* ── Description + Purchase Price ── */}
-                <div className={`grid gap-3 ${form.type === 'service' ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                <div className={`grid gap-3 ${form.type === 'service' || form.type === 'investing' ? 'grid-cols-1' : 'grid-cols-2'}`}>
                   <div className="flex flex-col gap-2">
                     <span className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>
                       Description <span style={{ opacity: 0.45, textTransform: 'none', letterSpacing: 0, fontWeight: 500 }}>(optional)</span>
@@ -1270,7 +1323,7 @@ export default function ProjectsPage() {
                       className="px-4 py-3 text-sm outline-none rounded-xl transition-all duration-150"
                       style={inputStyle} />
                   </div>
-                  {form.type !== 'service' && (
+                  {form.type !== 'service' && form.type !== 'investing' && (
                     <div className="flex flex-col gap-2">
                       <span className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>
                         {form.type === 'trading' ? 'Initial Deposit'
@@ -1301,7 +1354,7 @@ export default function ProjectsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="flex flex-col gap-2">
                     <span className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>
-                      {form.type === 'service' || form.type === 'trading' ? 'Start Date' : 'Purchase Date'}
+                      {form.type === 'service' || form.type === 'trading' || form.type === 'investing' ? 'Start Date' : 'Purchase Date'}
                     </span>
                     <input type="date" value={form.purchaseDate}
                       onChange={(e) => setForm((f) => ({ ...f, purchaseDate: e.target.value }))}

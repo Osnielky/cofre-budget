@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { KIND_LABEL, STATUS_LABEL, accountTitle, statusTone, type AccountMeta, type TradingKind, type TradingStatus } from '@/lib/projects/trading';
 import { panel } from '../TradingPerformance';
+import MoveAccountModal from '../MoveAccountModal';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 const TONE = { up: 'var(--color-green)', down: 'var(--color-rose)', flat: 'var(--color-text-primary)', muted: 'var(--color-text-muted)' } as const;
@@ -11,11 +12,14 @@ const KINDS: TradingKind[] = ['broker', 'prop_firm'];
 const input = 'px-2.5 py-1.5 text-xs rounded-lg outline-none min-w-0';
 const inputStyle = { background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' };
 
-export default function AccountHeader({ projectId, account, meta, onChanged, onRemoved }: {
+export default function AccountHeader({ projectId, account, meta, onChanged, onRemoved, onMoved }: {
   projectId: string; account: { id: string; bankName: string; accountName: string }; meta: AccountMeta;
   onChanged: () => Promise<void>; onRemoved: () => Promise<void>;
+  /** Set when the account may move to another trading / investing project ("Move to…"). */
+  onMoved?: (target: { id: string; type: string }) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [form, setForm] = useState({ firm: meta.firm ?? '', accountSize: meta.accountSize == null ? '' : String(meta.accountSize), startedAt: meta.startedAt ?? '', endedAt: meta.endedAt ?? '', notes: meta.notes ?? '' });
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -79,6 +83,7 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
         <div className="flex items-center gap-1.5 shrink-0">
           {connected && <a href="/settings?tab=banks" className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Sync in Settings</a>}
           <button type="button" onClick={toggleEdit} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)' }}>{editing ? 'Cancel' : 'Edit'}</button>
+          {onMoved && <button type="button" onClick={() => setMoving(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Move to…</button>}
           {!confirmRemove
             ? <button type="button" onClick={() => setConfirmRemove(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>Remove from project</button>
             : <button type="button" disabled={busy} onClick={remove} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-rose)', border: '1px solid color-mix(in srgb, var(--color-rose) 35%, transparent)' }}>Confirm remove (the account stays in Settings)</button>}
@@ -95,6 +100,7 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
         </div>
       )}
       {error && <p className="text-xs" style={{ color: 'var(--color-rose)' }}>{error}</p>}
+      {moving && onMoved && <MoveAccountModal projectId={projectId} account={account} onClose={() => setMoving(false)} onMoved={onMoved} />}
     </div>
   );
 }
