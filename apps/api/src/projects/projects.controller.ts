@@ -94,9 +94,16 @@ export class ProjectsController {
     return this.service.moveAccount(id, accountId, req.user.id, dto);
   }
 
+  /** What the account left in this project's ledger — shown before Remove / Move. */
+  @Get(':id/accounts/:accountId/footprint')
+  accountFootprint(@Param('id') id: string, @Param('accountId') accountId: string, @Request() req: any) {
+    return this.service.accountFootprint(id, accountId, req.user.id);
+  }
+
+  /** `?unlinkTransactions=true` also sends the footprint rows back to the ledger. */
   @Delete(':id/accounts/:accountId')
-  removeAccount(@Param('id') id: string, @Param('accountId') accountId: string, @Request() req: any) {
-    return this.service.removeAccount(id, accountId, req.user.id);
+  removeAccount(@Param('id') id: string, @Param('accountId') accountId: string, @Query('unlinkTransactions') unlink: string | undefined, @Request() req: any) {
+    return this.service.removeAccount(id, accountId, req.user.id, { unlinkTransactions: unlink === 'true' });
   }
 
   @Delete(':id')

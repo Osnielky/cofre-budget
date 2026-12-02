@@ -46,6 +46,20 @@ export interface ProjectCategoryDto {
 export interface MoveAccountDto {
   targetProjectId?: string;
   newProject?: { name: string; type: FollowingType };
+  /** Also send the source project's rows tied to the account back to the ledger (see `accountFootprint`). */
+  unlinkTransactions?: boolean;
+}
+
+/** What an account left in a project's ledger: the rows filed under the project that sit on
+    the account, move money to or from it, or are attributed to it. */
+export interface AccountFootprint {
+  onAccount: number;
+  transfers: number;
+  attributed: number;
+  /** Distinct rows (a row can match more than one kind). */
+  total: number;
+  /** The project's purchase transaction is one of them. */
+  purchaseTx: boolean;
 }
 
 /** Project types that follow investment accounts: a trading project reads them for
@@ -234,13 +248,55 @@ export class ProjectsService {
     return this.toLinked(link);
   }
 
-  /** Stop following an account. The bank account itself is never deleted; attributions to it are cleared. */
-  async removeAccount(projectId: string, accountId: string, userId: string): Promise<void> {
-    await this.followingProject(projectId, userId);
+  /** The project rows tied to a followed account (see `AccountFootprint`). */
+  private async footprintRows(projectId: string, accountId: string): Promise<Pick<Transaction, 'id' | 'bankAccountId' | 'transferAccountId' | 'tradingAccountId'>[]> {
+    return this.txRepo.find({
+      where: [
+        { projectId, bankAccountId: accountId },
+        { projectId, transferAccountId: accountId },
+        { projectId, tradingAccountId: accountId },
+      ],
+      select: { id: true, bankAccountId: true, transferAccountId: true, tradingAccountId: true },
+    });
+  }
+
+  async accountFootprint(projectId: string, accountId: string, userId: string): Promise<AccountFootprint> {
+    const project = await this.followingProject(projectId, userId);
     const link = await this.linkRepo.findOneBy({ projectId, bankAccountId: accountId, userId });
     if (!link) throw new NotFoundException('That account is not part of this project');
+    const rows = await this.footprintRows(projectId, accountId);
+    return {
+      onAccount: rows.filter((r) => r.bankAccountId === accountId).length,
+      transfers: rows.filter((r) => r.transferAccountId === accountId).length,
+      attributed: rows.filter((r) => r.tradingAccountId === accountId).length,
+      total: rows.length,
+      purchaseTx: !!project.purchaseTxId && rows.some((r) => r.id === project.purchaseTxId),
+    };
+  }
+
+  /** Send the footprint rows back to the regular ledger: no project, no project category, no
+      attribution. A purchase transaction among them stops being the project's purchase. */
+  private async unlinkFootprint(project: Project, accountId: string): Promise<number> {
+    const rows = await this.footprintRows(project.id, accountId);
+    if (!rows.length) return 0;
+    await this.txRepo.update({ id: In(rows.map((r) => r.id)) }, { projectId: null, projectCategoryId: null, tradingAccountId: null });
+    if (project.purchaseTxId && rows.some((r) => r.id === project.purchaseTxId)) {
+      project.purchaseTxId = null;
+      await this.repo.save(project);
+    }
+    return rows.length;
+  }
+
+  /** Stop following an account. The bank account itself is never deleted; attributions to it are
+      cleared, and with `unlinkTransactions` every row the account left in the project goes back to the ledger. */
+  async removeAccount(projectId: string, accountId: string, userId: string, opts: { unlinkTransactions?: boolean } = {}): Promise<{ unlinked: number }> {
+    const project = await this.followingProject(projectId, userId);
+    const link = await this.linkRepo.findOneBy({ projectId, bankAccountId: accountId, userId });
+    if (!link) throw new NotFoundException('That account is not part of this project');
+    const unlinked = opts.unlinkTransactions ? await this.unlinkFootprint(project, accountId) : 0;
     await this.txRepo.update({ projectId, tradingAccountId: accountId }, { tradingAccountId: null });
     await this.linkRepo.remove(link);
+    return { unlinked };
   }
 
   /** Move a followed account to another following project (or a new one): the link
@@ -268,6 +324,7 @@ export class ProjectsService {
       throw new BadRequestException('Pick a project to move the account to, or name a new one');
     }
 
+    if (dto.unlinkTransactions) await this.unlinkFootprint(source, accountId);
     await this.txRepo.update({ projectId: source.id, tradingAccountId: accountId }, { tradingAccountId: null });
     link.projectId = target.id;
     await this.linkRepo.save(link);

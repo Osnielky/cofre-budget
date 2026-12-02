@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { KIND_LABEL, STATUS_LABEL, accountTitle, statusTone, type AccountMeta, type TradingKind, type TradingStatus } from '@/lib/projects/trading';
 import { panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
+import RemoveAccountModal from '../RemoveAccountModal';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 const TONE = { up: 'var(--color-green)', down: 'var(--color-rose)', flat: 'var(--color-text-primary)', muted: 'var(--color-text-muted)' } as const;
@@ -22,7 +23,7 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
   const [moving, setMoving] = useState(false);
   const [form, setForm] = useState({ firm: meta.firm ?? '', accountSize: meta.accountSize == null ? '' : String(meta.accountSize), startedAt: meta.startedAt ?? '', endedAt: meta.endedAt ?? '', notes: meta.notes ?? '' });
   const [busy, setBusy] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function patch(body: Partial<AccountMeta>): Promise<boolean> {
@@ -44,16 +45,6 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
   async function save() {
     const ok = await patch({ firm: form.firm.trim() || null, accountSize: form.accountSize === '' ? null : Number(form.accountSize), startedAt: form.startedAt || null, endedAt: form.endedAt || null, notes: form.notes.trim() || null });
     if (ok) setEditing(false);
-  }
-
-  async function remove() {
-    setBusy(true); setError(null);
-    try {
-      const r = await fetch(`${API}/projects/${projectId}/accounts/${account.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!r.ok) throw new Error('Could not remove the account');
-      await onRemoved();
-    } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Could not remove the account'); }
-    finally { setBusy(false); }
   }
 
   const connected = meta.provider === 'plaid';
@@ -84,9 +75,7 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
           {connected && <a href="/settings?tab=banks" className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Sync in Settings</a>}
           <button type="button" onClick={toggleEdit} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)' }}>{editing ? 'Cancel' : 'Edit'}</button>
           {onMoved && <button type="button" onClick={() => setMoving(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Move to…</button>}
-          {!confirmRemove
-            ? <button type="button" onClick={() => setConfirmRemove(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>Remove from project</button>
-            : <button type="button" disabled={busy} onClick={remove} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-rose)', border: '1px solid color-mix(in srgb, var(--color-rose) 35%, transparent)' }}>Confirm remove (the account stays in Settings)</button>}
+          <button type="button" onClick={() => setRemoving(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>Remove from project</button>
         </div>
       </div>
       {editing && (
@@ -101,6 +90,7 @@ export default function AccountHeader({ projectId, account, meta, onChanged, onR
       )}
       {error && <p className="text-xs" style={{ color: 'var(--color-rose)' }}>{error}</p>}
       {moving && onMoved && <MoveAccountModal projectId={projectId} account={account} onClose={() => setMoving(false)} onMoved={onMoved} />}
+      {removing && <RemoveAccountModal projectId={projectId} account={account} onClose={() => setRemoving(false)} onRemoved={onRemoved} />}
     </div>
   );
 }

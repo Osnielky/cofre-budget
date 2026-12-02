@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { isClosed } from '@/lib/projects/closure';
+import { footprintSentence } from '@/lib/projects/footprint';
+import { FootprintChoice, useAccountFootprint } from './useAccountFootprint';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 const FOLLOWING = new Set(['trading', 'investing']);
@@ -22,6 +24,9 @@ export default function MoveAccountModal({ projectId, account, onClose, onMoved 
   const [newType, setNewType] = useState<'investing' | 'trading'>('investing');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const footprint = useAccountFootprint(projectId, account.id);
+  const [unlink, setUnlink] = useState(true);
+  const sentence = footprint ? footprintSentence(footprint) : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -40,7 +45,8 @@ export default function MoveAccountModal({ projectId, account, onClose, onMoved 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(null);
     try {
-      const body = mode === 'existing' ? { targetProjectId: targetId } : { newProject: { name: newName.trim(), type: newType } };
+      const cleanup = unlink && (footprint?.total ?? 0) > 0;
+      const body = { ...(mode === 'existing' ? { targetProjectId: targetId } : { newProject: { name: newName.trim(), type: newType } }), unlinkTransactions: cleanup };
       const r = await fetch(`${API}/projects/${projectId}/accounts/${account.id}/move`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body),
       });
@@ -64,9 +70,11 @@ export default function MoveAccountModal({ projectId, account, onClose, onMoved 
         <div>
           <p className="font-bold text-sm" style={{ color: 'var(--color-text-primary)' }}>Move {account.bankName} · {account.accountName}</p>
           <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-muted)' }}>
-            The account and its whole history go to the other project; nothing is re-downloaded. Transactions you attributed to it in this project stay here but lose the attribution.
+            The account and its whole history go to the other project; nothing is re-downloaded.
+            {sentence ? ` ${sentence}` : ''}
           </p>
         </div>
+        <FootprintChoice footprint={footprint} checked={unlink} onChange={setUnlink} />
 
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Where to">
           <button type="button" role="radio" aria-checked={mode === 'existing'} disabled={!projects?.length} onClick={() => setMode('existing')}

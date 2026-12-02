@@ -9,6 +9,7 @@ import { useNarrowScreen } from '@/hooks/useNarrowScreen';
 import { PERIOD_TABS, headlineLines, periodCaption, tileTone, unknownBasisNotice, type AccountPortfolio, type Holding, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint } from '@/lib/projects/investing';
 import { money, panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
+import RemoveAccountModal from '../RemoveAccountModal';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 const shortMonth = (key: string) => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(key.slice(5, 7)) - 1];
@@ -102,19 +103,8 @@ function InvestingAccountHeader({ projectId, account, onChanged, onMoved, onRemo
   projectId: string; account: AccountPortfolio; onChanged: () => Promise<void>; onMoved: (target: { id: string; type: string }) => Promise<void>; onRemoved: () => Promise<void>;
 }) {
   const [moving, setMoving] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
   const connected = account.meta.provider === 'plaid';
-  async function remove() {
-    setBusy(true); setError(null);
-    try {
-      const r = await fetch(`${API}/projects/${projectId}/accounts/${account.account.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!r.ok) throw new Error('Could not remove the account');
-      await onRemoved();
-    } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Could not remove the account'); }
-    finally { setBusy(false); }
-  }
   return (
     <div className="p-4 flex items-start justify-between gap-3 flex-wrap" style={panel} data-testid="investing-account-header">
       <div className="min-w-0">
@@ -124,12 +114,10 @@ function InvestingAccountHeader({ projectId, account, onChanged, onMoved, onRemo
       <div className="flex items-center gap-1.5 shrink-0">
         {connected && <a href="/settings?tab=banks" className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Sync in Settings</a>}
         <button type="button" onClick={() => setMoving(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-primary)', border: '1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)' }}>Move to…</button>
-        {!confirmRemove
-          ? <button type="button" onClick={() => setConfirmRemove(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>Remove from project</button>
-          : <button type="button" disabled={busy} onClick={remove} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-rose)', border: '1px solid color-mix(in srgb, var(--color-rose) 35%, transparent)' }}>Confirm remove (the account stays in Settings)</button>}
+        <button type="button" onClick={() => setRemoving(true)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg" style={{ color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' }}>Remove from project</button>
       </div>
-      {error && <p className="text-xs basis-full" style={{ color: 'var(--color-rose)' }}>{error}</p>}
       {moving && <MoveAccountModal projectId={projectId} account={account.account} onClose={() => setMoving(false)} onMoved={async (t) => { await onChanged(); await onMoved(t); }} />}
+      {removing && <RemoveAccountModal projectId={projectId} account={account.account} onClose={() => setRemoving(false)} onRemoved={onRemoved} />}
     </div>
   );
 }
