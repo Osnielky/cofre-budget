@@ -1138,7 +1138,7 @@ export default function ProjectsPage() {
             style={{ background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(8px)' }}
             onMouseDown={(e) => { if (e.target === e.currentTarget) closeForm(); }}>
             <form onSubmit={handleSave}
-              className="w-full max-w-lg flex flex-col rounded-2xl overflow-hidden"
+              className="w-full max-w-lg flex flex-col rounded-2xl overflow-hidden max-h-[calc(100dvh-2rem)]"
               style={{
                 background: 'var(--color-elevated)',
                 backdropFilter: 'var(--glass-blur)',
@@ -1151,7 +1151,7 @@ export default function ProjectsPage() {
               {(() => {
                 const typeMeta = PROJECT_TYPES.find((t) => t.value === form.type)!;
                 return (
-                  <div className="flex items-center justify-between gap-4 px-6 py-5"
+                  <div className="flex items-center justify-between gap-4 px-6 py-5 shrink-0"
                     style={{
                       borderBottom: '1px solid color-mix(in srgb, var(--color-text-primary) 11%, transparent)',
                       background: `linear-gradient(135deg, ${form.color}18 0%, transparent 55%)`,
@@ -1185,12 +1185,12 @@ export default function ProjectsPage() {
                 );
               })()}
 
-              <div className="flex flex-col gap-5 px-6 py-5">
+              <div className="flex flex-col gap-5 px-6 py-5 overflow-y-auto min-h-0 flex-1">
 
                 {/* ── Type selector ── */}
                 <div className="flex flex-col gap-2.5">
                   <span className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>Type</span>
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
                     {MAIN_TYPES.map((t) => {
                       const active = form.type === t.value || (t.value === 'business' && form.type === 'service');
                       return (
@@ -1437,7 +1437,7 @@ export default function ProjectsPage() {
               </div>
 
               {/* ── Footer ── */}
-              <div className="flex gap-3 justify-end px-6 py-5"
+              <div className="flex gap-3 justify-end px-6 py-5 shrink-0"
                 style={{ borderTop: '1px solid color-mix(in srgb, var(--color-text-primary) 11%, transparent)' }}>
                 <button type="button" onClick={closeForm}
                   className="px-5 py-2.5 text-sm font-semibold rounded-xl transition-all duration-150"
@@ -1471,7 +1471,7 @@ export default function ProjectsPage() {
             style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)' }}
             onMouseDown={(e) => { if (e.target === e.currentTarget) setShowTerminate(null); }}>
             <form onSubmit={handleTerminate}
-              className="w-full max-w-md flex flex-col gap-5 p-6 rounded-2xl"
+              className="w-full max-w-md flex flex-col gap-5 p-6 rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
               style={{ background: 'var(--color-surface)', border: 'var(--glass-border)', boxShadow: 'var(--glass-shadow)' }}>
 
               <div className="flex items-center gap-3">
@@ -1524,7 +1524,7 @@ export default function ProjectsPage() {
             style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)' }}
             onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSell(null); }}>
             <form onSubmit={handleSell}
-              className="w-full max-w-lg flex flex-col gap-5 p-6 rounded-2xl"
+              className="w-full max-w-lg flex flex-col gap-5 p-6 rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
               style={{ background: 'var(--color-surface)', border: 'var(--glass-border)', boxShadow: 'var(--glass-shadow)', maxHeight: '90vh', overflowY: 'auto' }}>
 
               {/* Header */}
@@ -1741,7 +1741,7 @@ export default function ProjectsPage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
             style={{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(6px)' }}
             onMouseDown={(e) => { if (e.target === e.currentTarget) { setShowLinkPicker(null); setPendingLinkTx(null); } }}>
-            <div className="w-full max-w-lg flex flex-col gap-4 p-6 rounded-2xl"
+            <div className="w-full max-w-lg flex flex-col gap-4 p-6 rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
               style={{ background: 'var(--color-surface)', border: 'var(--glass-border)', boxShadow: 'var(--glass-shadow)', maxHeight: '80vh' }}>
 
               {!pendingLinkTx ? (
@@ -1939,7 +1939,7 @@ export default function ProjectsPage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
             style={{ background: 'rgba(0,0,0,0.70)', backdropFilter: 'blur(6px)' }}
             onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmDelete(null); }}>
-            <div className="w-full max-w-sm flex flex-col gap-5 p-6 rounded-2xl"
+            <div className="w-full max-w-sm flex flex-col gap-5 p-6 rounded-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
               style={{ background: 'var(--color-surface)', border: '1px solid rgba(255,107,107,0.20)', boxShadow: 'var(--glass-shadow)' }}>
 
               <div className="flex items-start gap-4">
