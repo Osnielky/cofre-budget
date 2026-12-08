@@ -15,6 +15,8 @@ import InvestingSection from './investing/InvestingSection';
 import AddAccountModal from './trading/AddAccountModal';
 import AccountPicker from './trading/AccountPicker';
 import ProjectsOverview, { invalidateTradingHeadline } from './ProjectsOverview';
+import { MoveFromNote } from './useAccountFootprint';
+import { followedByMap, splitAccountIds } from '@/lib/projects/followedBy';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
@@ -192,6 +194,12 @@ export default function ProjectsPage() {
   }, [showForm]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
+  /* The API's message when a save is refused, shown above the form's footer. */
+  const [formError, setFormError] = useState<string | null>(null);
+  /* Per account another project follows: also unlink what it left there when it moves here (default on). */
+  const [moveCleanup, setMoveCleanup] = useState<Record<string, boolean>>({});
+  /* accountId → the project that follows it today (the project being edited excluded). */
+  const followedBy = followedByMap(projects, editing?.id);
 
   /* Sell form */
   const [sellForm, setSellForm] = useState({ salePrice: '', saleDate: new Date().toISOString().slice(0, 10) });
@@ -351,12 +359,16 @@ export default function ProjectsPage() {
 
   /* Create / update project */
   async function handleSave(e: React.FormEvent) {
-    e.preventDefault(); setSaving(true);
+    e.preventDefault(); setSaving(true); setFormError(null);
     try {
+      /* Only a trading or investing project follows an account; any other type always clears it.
+         An account another project follows cannot be linked outright (the API refuses it), so it
+         comes over through the move endpoint once this project exists. */
+      const picked = FOLLOWING_TYPES.has(form.type) ? form.bankAccountIds : [];
+      const { link, move } = splitAccountIds(picked, followedBy);
       const body = {
         ...form, purchasePrice: parseFloat(form.purchasePrice) || 0, purchaseDate: form.purchaseDate || null,
-        /* Only a trading or investing project follows an account; any other type always clears it. */
-        bankAccountIds: FOLLOWING_TYPES.has(form.type) ? form.bankAccountIds : [],
+        bankAccountIds: link,
       };
       const url    = editing ? `${API}/projects/${editing.id}` : `${API}/projects`;
       const method = editing ? 'PATCH' : 'POST';
@@ -364,12 +376,36 @@ export default function ProjectsPage() {
         method, headers: { 'Content-Type': 'application/json' }, credentials: 'include',
         body: JSON.stringify(body),
       });
-      if (!res.ok) return;
-      const saved: Project = await res.json();
-      setProjects((prev) => editing ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev]);
+      if (!res.ok) {
+        setFormError((await res.json().catch(() => ({})))?.message ?? 'Could not save the project.');
+        return;
+      }
+      let saved: Project = await res.json();
+      const failed: string[] = [];
+      for (const m of move) {
+        const r = await fetch(`${API}/projects/${m.fromProjectId}/accounts/${m.accountId}/move`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+          body: JSON.stringify({ targetProjectId: saved.id, unlinkTransactions: moveCleanup[m.accountId] ?? true }),
+        });
+        if (r.ok) saved = await r.json();
+        else {
+          const a = investmentAccounts.find((x) => x.id === m.accountId);
+          failed.push(`${a ? `${a.bankName} · ${a.accountName}` : 'an account'} could not be moved from ${m.fromProjectName}: ${(await r.json().catch(() => ({})))?.message ?? 'unknown error'}`);
+        }
+        invalidateTradingHeadline(m.fromProjectId);
+      }
+      invalidateTradingHeadline(saved.id);
+      if (move.length) await loadProjects();
+      else setProjects((prev) => editing ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev]);
       setSelectedId(saved.id); setTradingAccountId(null);
       loadDetail(saved.id);
       setPerfRefresh((n) => n + 1);
+      if (failed.length) {
+        /* The project is saved; keep the form open on it so a retry edits instead of creating a twin. */
+        setEditing(saved);
+        setFormError(`The project was saved, but ${failed.join('; ')}.`);
+        return;
+      }
       closeForm();
     } finally { setSaving(false); }
   }
@@ -531,7 +567,7 @@ export default function ProjectsPage() {
     setForm({ name: p.name, type: p.type, icon: p.icon, color: p.color, description: p.description ?? '', purchasePrice: String(p.purchasePrice), purchaseDate: p.purchaseDate ?? '', imageUrl: p.imageUrl ?? '', bankAccountIds: (p.accounts ?? []).map((a) => a.id) });
     setShowForm(true);
   }
-  function closeForm() { setShowForm(false); setEditing(null); setSaving(false); }
+  function closeForm() { setShowForm(false); setEditing(null); setSaving(false); setFormError(null); setMoveCleanup({}); }
   /* After an account moved projects: both projects changed, so reload the list and open the target. */
   async function openMovedTarget(target: { id: string; type: string }) {
     invalidateTradingHeadline(target.id);
@@ -1271,14 +1307,27 @@ export default function ProjectsPage() {
                         <div role="group" aria-label="Brokerage accounts this project follows" className="flex flex-col rounded-xl overflow-hidden" style={inputStyle}>
                           {investmentAccounts.map((a, i) => {
                             const on = form.bankAccountIds.includes(a.id);
+                            const by = followedBy.get(a.id);
                             return (
-                              <label key={a.id} className="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"
-                                style={{ borderTop: i ? '1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent)' : 'none', color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}>
-                                <input type="checkbox" checked={on} className="accent-[var(--color-primary)] w-4 h-4"
-                                  onChange={(e) => setForm((f) => ({ ...f, bankAccountIds: e.target.checked ? [...f.bankAccountIds, a.id] : f.bankAccountIds.filter((id) => id !== a.id) }))} />
-                                <span className="font-semibold">{a.bankName}</span>
-                                <span style={{ color: 'var(--color-text-muted)' }}>· {a.accountName}</span>
-                              </label>
+                              <div key={a.id} style={{ borderTop: i ? '1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent)' : 'none' }}>
+                                <label className="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"
+                                  style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}>
+                                  <input type="checkbox" checked={on} className="accent-[var(--color-primary)] w-4 h-4 shrink-0"
+                                    onChange={(e) => setForm((f) => ({ ...f, bankAccountIds: e.target.checked ? [...f.bankAccountIds, a.id] : f.bankAccountIds.filter((id) => id !== a.id) }))} />
+                                  <span className="font-semibold truncate">{a.bankName}</span>
+                                  <span className="truncate" style={{ color: 'var(--color-text-muted)' }}>· {a.accountName}</span>
+                                  {by && (
+                                    <span className="ml-auto shrink-0 text-fine font-bold px-1.5 py-0.5 rounded-md" data-testid="followed-by-tag"
+                                      style={{ background: 'color-mix(in srgb, var(--color-amber) 14%, transparent)', color: 'var(--color-amber)' }}>
+                                      In {by.projectName}
+                                    </span>
+                                  )}
+                                </label>
+                                {on && by && (
+                                  <MoveFromNote accountId={a.id} fromProjectId={by.projectId} fromProjectName={by.projectName}
+                                    cleanup={moveCleanup[a.id] ?? true} onCleanup={(v) => setMoveCleanup((c) => ({ ...c, [a.id]: v }))} />
+                                )}
+                              </div>
                             );
                           })}
                         </div>
@@ -1287,7 +1336,7 @@ export default function ProjectsPage() {
                         {investmentAccounts.length === 0
                           ? 'Connect a brokerage in Settings → Bank Accounts (or add one by hand there) to follow it here.'
                           : form.type === 'investing'
-                          ? 'Each account is read on its own and the project adds them up — value, deposits, dividends, gain. An account can only be in one project; move it from the other project if it is already followed.'
+                          ? 'Each account is read on its own and the project adds them up — value, deposits, dividends, gain. An account can only be in one project: pick one another project follows and it moves here when you save.'
                           : 'Each account is analysed on its own and the project adds them up — realized P&L, win rate, open positions. Nothing to categorize.'}
                       </p>
                     </div>
@@ -1436,6 +1485,12 @@ export default function ProjectsPage() {
 
               </div>
 
+              {formError && (
+                <p role="alert" data-testid="project-form-error" className="mx-6 mb-4 px-3 py-2.5 rounded-xl text-xs leading-relaxed shrink-0"
+                  style={{ background: 'color-mix(in srgb, var(--color-rose) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--color-rose) 30%, transparent)', color: 'var(--color-rose)' }}>
+                  {formError}
+                </p>
+              )}
               {/* ── Footer ── */}
               <div className="flex gap-3 justify-end px-6 py-5 shrink-0"
                 style={{ borderTop: '1px solid color-mix(in srgb, var(--color-text-primary) 11%, transparent)' }}>
