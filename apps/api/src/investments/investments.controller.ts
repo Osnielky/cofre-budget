@@ -28,4 +28,13 @@ export class InvestmentsController {
     if (accountId) return this.service.portfolio(req.user.id, accountId, p);
     throw new BadRequestException('accountId or projectId is required');
   }
+
+  /** Today's positions, priced by the broker where the account is connected: `?refresh=1` skips the 10-minute cache. */
+  @Get('holdings')
+  holdings(@Query('accountId') accountId: string | undefined, @Query('projectId') projectId: string | undefined, @Query('refresh') refresh: string | undefined, @Request() req: any) {
+    const fresh = refresh === '1' || refresh === 'true';
+    if (projectId) return this.service.holdingsForProject(req.user.id, projectId, fresh);
+    if (accountId) return this.service.holdings(req.user.id, accountId, fresh);
+    throw new BadRequestException('accountId or projectId is required');
+  }
 }

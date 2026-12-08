@@ -21,6 +21,8 @@ import { CategorizationRulesService } from '../categorization-rules/categorizati
 import { timed } from '../common/logging/timed';
 import { CreditCardsService } from '../cards/credit-cards.service';
 import { investmentsErrorStatus, investmentsWindow, mapInvestmentTransaction, PlaidInvestmentTx, PlaidSecurityLite } from './investments.mapper';
+import { mapHoldings, type AccountLiveHoldings } from './holdings.mapper';
+import type { HoldingsReason } from '../investments/holdings';
 import { mapPlaidCard, liabilitiesErrorStatus } from '../cards/liabilities.mapper';
 import type { LiabilitiesStatus } from '../cards/card-types';
 
@@ -314,6 +316,7 @@ export class PlaidService {
     await this.runSync(item, accessToken, cutoverDates.size > 0 ? cutoverDates : undefined);
     await this.syncLiabilities(item, accessToken);
     await this.syncInvestments(item, accessToken);
+    this.holdingsCache.delete(item.id);
     return accounts;
   }
 
@@ -343,6 +346,7 @@ export class PlaidService {
     await this.balances?.record(refreshed);
     await this.syncLiabilities(item, accessToken);
     await this.syncInvestments(item, accessToken);
+    this.holdingsCache.delete(item.id);
   }
 
   /** Re-download everything Plaid still holds for the item (its full history window,
@@ -534,6 +538,49 @@ export class PlaidService {
     } catch (err) {
       const code = (err as any)?.response?.data?.error_code ?? (err as Error)?.message;
       this.logger.error(`Investments sync failed for item ${item.itemId}: ${code}`);
+    }
+  }
+
+  /* ── Holdings: what the broker says the account holds today ──────────────────
+     /investments/holdings/get is read lazily (only when an Investing project asks)
+     and cached per item for HOLDINGS_TTL_MS, so a page's loads do not each cost a
+     Plaid call; `refresh` bypasses the cache and every sync of the item clears it.
+     Never throws: the answer carries a reason when the feed is not available. */
+  private holdingsCache = new Map<string, { at: number; data: Map<string, AccountLiveHoldings>; asOf: string }>();
+  static readonly HOLDINGS_TTL_MS = 10 * 60_000;
+
+  async fetchHoldings(itemId: string, userId: string, refresh = false): Promise<
+    { byPlaidAccountId: Map<string, AccountLiveHoldings>; asOf: string; lastSync: Date | null } | { reason: HoldingsReason }
+  > {
+    if (!this.investmentsEnabled()) return { reason: 'disabled' };
+    const item = await this.itemRepo
+      .createQueryBuilder('item')
+      .addSelect('item.accessToken')
+      .where('item.id = :itemId AND item.userId = :userId', { itemId, userId })
+      .getOne();
+    if (!item) return { reason: 'error' };
+    if (item.investmentsStatus && item.investmentsStatus !== 'synced') return { reason: item.investmentsStatus as HoldingsReason };
+    const cached = this.holdingsCache.get(item.id);
+    if (cached && !refresh && Date.now() - cached.at < PlaidService.HOLDINGS_TTL_MS) {
+      return { byPlaidAccountId: cached.data, asOf: cached.asOf, lastSync: item.lastSync ?? null };
+    }
+    const accounts = await this.accountRepo.find({ where: { plaidItemId: item.id, accountType: 'investment' } });
+    if (accounts.length === 0) return { reason: 'unsupported' };
+    try {
+      const accessToken = decryptToken(item.accessToken, this.encKey);
+      const res = await timed('plaid', 'investmentsHoldingsGet', () => this.client.investmentsHoldingsGet({
+        access_token: accessToken, options: { account_ids: accounts.map((a) => a.plaidAccountId!) },
+      }));
+      const data = mapHoldings(res.data, accounts.map((a) => a.plaidAccountId!));
+      const asOf = new Date().toISOString();
+      this.holdingsCache.set(item.id, { at: Date.now(), data, asOf });
+      return { byPlaidAccountId: data, asOf, lastSync: item.lastSync ?? null };
+    } catch (err) {
+      const code: string | undefined = (err as any)?.response?.data?.error_code;
+      const status = investmentsErrorStatus(code);
+      if (status) await this.itemRepo.update(item.id, { investmentsStatus: status });
+      this.logger.warn(`Holdings unavailable for item ${item.itemId}: ${code ?? (err as Error)?.message}`);
+      return { reason: status && status !== 'synced' ? status : 'error' };
     }
   }
 
@@ -871,6 +918,7 @@ export class PlaidService {
     await this.runSync(item, accessToken);
     await this.syncLiabilities(item, accessToken);
     await this.syncInvestments(item, accessToken);
+    this.holdingsCache.delete(item.id);
 
     const refreshed = await this.itemRepo.findOneBy({ id: plaidItemId });
     return { status: refreshed?.status ?? item.status, errorCode: refreshed?.errorCode ?? null };

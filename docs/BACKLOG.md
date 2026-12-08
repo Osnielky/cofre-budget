@@ -217,8 +217,10 @@ count, stat and Ask Cofre's default list (`lib/transactions/trades.ts`).
   shows each account on its own and all of them combined. Next phases, in order:
   1. Broker CSV import with presets (Schwab, Fidelity, Robinhood, IBKR, Tradovate)
      through the existing CSV importer: date, symbol, side, quantity, price, fees.
-  2. Plaid Holdings ($0.18 per Item per month; Elite) for current value and
-     unrealized P&L on open positions; equity curve.
+  2. ~~Plaid Holdings for current value and unrealized P&L on open positions~~ —
+     shipped 2026-12-08 for **Investing** projects (`GET /investments/holdings`,
+     lazy, cached 10 min per item, no plan gating yet). The trading project's
+     open-positions panel still shows cost only — reuse the endpoint there.
   3. Options and futures (contract multipliers), and importing the broker's own
      realized-gain report to reconcile lot methods other than FIFO.
   4. Roll the engine's net result into the trading project's closure P&L, and give
@@ -227,8 +229,9 @@ count, stat and Ask Cofre's default list (`lib/transactions/trades.ts`).
   move trades there with positions, cost basis and realized gains per ticker for
   investors who do not want a project; the Transactions page keeps only cash
   activity.
-- Holdings and cost basis from `/investments/holdings/get` for the Goals page
-  (allocation donut, performance) and Ask Cofre.
+- Reuse `GET /investments/holdings` (shipped 2026-12-08 for Investing projects) on
+  the Goals page (one allocation donut across every brokerage) and as an Ask Cofre
+  tool (`get_holdings`: positions, unrealized P&L, allocation).
 - Revisit plan gating once real usage shows how many brokerages a Pro user links:
   Plaid's confirmed fee is $0.35 per Item per month (Investments Transactions), per
   bank login, so one or two fit inside Pro's $2 margin and Elite gating is not needed
@@ -266,8 +269,13 @@ engine fix for sells with no purchase in the history.
   that rewrites the lots. The balance-based headline is unaffected.
 - **Symbol tagging for rows with no symbol** (manual / CSV investment rows): let the
   user set symbol, quantity and price on a row so the engine can read it.
-- **Plaid Holdings** for live prices → unrealized P&L per holding and a value curve
-  that does not depend on the daily balance snapshot (the Elite candidate).
+- ~~**Plaid Holdings** for live prices → unrealized P&L per holding~~ — shipped
+  2026-12-08 (the Investing dashboard: positions table, allocation donut, KPI tiles,
+  Refresh). Left: **decide plan gating** — Plaid lists Holdings at ≈ $0.18 per Item
+  per month and Cofre only calls it when someone opens an Investing project with a
+  connected account (cached 10 min per item), so watch real usage before gating it
+  to Elite; a **value curve from priced holdings** instead of the daily balance
+  snapshot; a per-position unrealized figure on the Projects overview card.
 - **Backfill the balance history** from the net-worth snapshots' dates for users
   who had a single investment account (its balance can be inferred when it was
   the only account of its type) — or accept that history starts on ship day.
@@ -324,9 +332,10 @@ credit-card expertise, projects, debts and Gmail receipts.
 7. **Two-factor auth** — small/medium. TOTP on password accounts.
 8. **Household sharing** — large. Invite a partner to one budget, personal /
    partner / shared views, advisor read-only access.
-9. **Investment holdings** — large. Per-holding positions, allocation and
-   performance via the Plaid Investments product (needs dashboard approval);
-   today only balances are tracked.
+9. **Investment holdings** — mostly done 2026-12-08: per-holding positions,
+   allocation and unrealized P&L via Plaid Holdings live in the Investing project
+   dashboard. Left: a standalone Investments page for people who do not want a
+   project, and the Goals allocation donut.
 10. **Native mobile apps** — large. Cheap bridge first: PWA install prompt +
     web push (manifest already ships). Native wrappers (Capacitor) later.
 11. **Flex budgeting** — medium. Monarch's second method: fixed / flexible /

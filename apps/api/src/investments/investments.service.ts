@@ -9,6 +9,9 @@ import { ActivityRow, computePerformance, mergePerformance, PerformanceSummary }
 import { brokerCashByMonth, cashSummary, tradingOverview, type CashRow, type CashSummary, type MonthFlow, type TradingOverview } from './trading-cash';
 import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioPeriod, type SeriesPoint } from './portfolio';
 import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
+import { PlaidService } from '../plaid/plaid.service';
+import { combineHoldings, composeAccountHoldings, type AccountHoldingsResult, type HoldingsReason } from './holdings';
+import type { AccountLiveHoldings } from '../plaid/holdings.mapper';
 import type { OpenPosition, SymbolSummary } from './performance';
 
 /** One transaction row as the engine reads it. */
@@ -66,6 +69,23 @@ export interface ProjectPortfolio {
   combined: PortfolioFigures;
 }
 
+/** What one account holds today: live from the broker, or the engine lots at cost (holdings.ts). */
+export interface AccountHoldings extends AccountHoldingsResult {
+  account: AccountRef & { plaidItemId: string | null };
+  meta: AccountMeta;
+  /** When the broker priced the positions (ISO); null at cost. */
+  asOf: string | null;
+  /** The bank link's last sync (ISO); null for a manual account. */
+  lastSync: string | null;
+}
+export interface ProjectHoldings {
+  project: { id: string; name: string };
+  asOf: string | null;
+  accounts: AccountHoldings[];
+  combined: AccountHoldingsResult;
+}
+type HoldingsFetch = Awaited<ReturnType<PlaidService['fetchHoldings']>>;
+
 const ref = (a: BankAccount): AccountRef => ({ id: a.id, bankName: a.bankName, accountName: a.accountName, accountType: a.accountType });
 const DEFAULT_META: TradingAccountMeta = { kind: 'broker', status: 'active', firm: null, accountSize: null, startedAt: null, endedAt: null, notes: null };
 
@@ -87,6 +107,7 @@ export class InvestmentsService {
     @InjectRepository(Project) private projectRepo: Repository<Project>,
     @InjectRepository(ProjectAccount) private linkRepo: Repository<ProjectAccount>,
     @Optional() private balances?: BalanceHistoryService,
+    @Optional() private plaid?: PlaidService,
   ) {}
 
   private today(): string { return new Date().toISOString().slice(0, 10); }
@@ -149,6 +170,57 @@ export class InvestmentsService {
     const accounts: AccountPortfolio[] = [];
     for (const { link, account } of ordered) accounts.push(await this.portfolioOf(userId, account, link, period));
     return { project: { id: project.id, name: project.name }, period, accounts, combined: combinePortfolios(accounts) };
+  }
+
+  /** One account's positions: the broker's live feed (one Plaid call per item, shared through
+      `items`) with the engine lots filling in missing cost; the lots alone at cost otherwise. */
+  private async holdingsOf(userId: string, account: BankAccount, link: ProjectAccount | null, refresh: boolean, items: Map<string, Promise<HoldingsFetch>>): Promise<AccountHoldings> {
+    const rows = await this.txRepo.find({
+      where: { userId, bankAccountId: account.id, isSplitParent: false },
+      order: { date: 'ASC', createdAt: 'ASC' },
+    });
+    const engine = computePerformance(rows.map(toActivityRow)).openPositions;
+    let live: AccountLiveHoldings | null = null;
+    let reason: HoldingsReason | undefined;
+    let asOf: string | null = null;
+    let lastSync: string | null = null;
+    if (account.provider === 'plaid' && account.plaidItemId && this.plaid) {
+      let req = items.get(account.plaidItemId);
+      if (!req) { req = this.plaid.fetchHoldings(account.plaidItemId, userId, refresh); items.set(account.plaidItemId, req); }
+      const r = await req;
+      if ('reason' in r) reason = r.reason;
+      else {
+        live = r.byPlaidAccountId.get(account.plaidAccountId ?? '') ?? { cash: 0, positions: [] };
+        asOf = r.asOf;
+        lastSync = r.lastSync ? new Date(r.lastSync).toISOString() : null;
+      }
+    } else {
+      reason = account.provider === 'plaid' ? 'disabled' : 'manual';
+    }
+    const composed = composeAccountHoldings({ live, reason, engine });
+    return { ...composed, account: { ...ref(account), plaidItemId: account.plaidItemId ?? null }, meta: metaOf(link, account), asOf, lastSync };
+  }
+
+  async holdings(userId: string, accountId: string, refresh = false): Promise<AccountHoldings> {
+    const account = await this.accountRepo.findOne({ where: { id: accountId, userId } });
+    if (!account) throw new NotFoundException('Account not found');
+    const link = await this.linkRepo.findOneBy({ bankAccountId: account.id, userId });
+    return this.holdingsOf(userId, account, link, refresh, new Map());
+  }
+
+  async holdingsForProject(userId: string, projectId: string, refresh = false): Promise<ProjectHoldings> {
+    const project = await this.projectRepo.findOne({ where: { id: projectId, userId } });
+    if (!project) throw new NotFoundException('Project not found');
+    const ordered = await this.followed(userId, project.id);
+    const items = new Map<string, Promise<HoldingsFetch>>();
+    const accounts: AccountHoldings[] = [];
+    for (const { link, account } of ordered) accounts.push(await this.holdingsOf(userId, account, link, refresh, items));
+    const label = (a: AccountRef) => ordered.filter((o) => o.account.bankName === a.bankName).length > 1 ? `${a.bankName} · ${a.accountName}` : a.bankName;
+    const asOf = accounts.map((a) => a.asOf).filter((x): x is string => !!x).sort().pop() ?? null;
+    return {
+      project: { id: project.id, name: project.name }, asOf, accounts,
+      combined: combineHoldings(accounts.map((a) => ({ label: label(a.account), holdings: a }))),
+    };
   }
 
   /** The accounts a project follows, in link order, each with its link. */

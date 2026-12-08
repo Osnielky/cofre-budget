@@ -7,9 +7,10 @@ import { ProjectAccount } from '../projects/project-account.entity';
 import { InvestmentsService } from './investments.service';
 import { InvestmentsController } from './investments.controller';
 import { BalanceHistoryModule } from '../bank-accounts/balance-history.module';
+import { PlaidModule } from '../plaid/plaid.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Transaction, BankAccount, Project, ProjectAccount]), BalanceHistoryModule],
+  imports: [TypeOrmModule.forFeature([Transaction, BankAccount, Project, ProjectAccount]), BalanceHistoryModule, PlaidModule],
   controllers: [InvestmentsController],
   providers: [InvestmentsService],
   exports: [InvestmentsService],
