@@ -47,7 +47,10 @@ export function classifyActivity(row: Pick<ActivityRow, 'type' | 'subtype' | 'qu
 interface Lot { qty: number; cost: number; date: string }
 
 export interface ClosedTrade {
+  /** The day the position (or this part of it) was closed. */
   date: string;
+  /** The day the first lot it consumed was opened; null when the lot came from a security transfer without a date. */
+  opened: string | null;
   symbol: string;
   /** Set only on a merged (multi-account) summary: which account the trade was in. */
   account?: string;
@@ -133,6 +136,8 @@ export interface PerformanceSummary {
   byMonth: MonthSummary[];
   openPositions: OpenPosition[];
   recentClosed: ClosedTrade[];
+  /** Every closed trade, oldest first (the Investing view filters them to a period). */
+  closedTrades: ClosedTrade[];
   /** Deposits and withdrawals, most recent first, capped at 20. */
   cashFlows: CashFlow[];
   /** Proceeds (net of their fee share) of plain sells that exceeded the long position
@@ -237,7 +242,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
       const gross = lotSide === 'long' ? closedProceeds - closedCost : closedCost - closedProceeds;
       const pnl = gross - closingFees;
       const trade: ClosedTrade = {
-        date: row.date, symbol, side: lotSide, quantity: closedQty,
+        date: row.date, opened: openedFirst, symbol, side: lotSide, quantity: closedQty,
         entry: cents(closedCost / closedQty), exit: cents(closedProceeds / closedQty),
         fees: cents(closingFees), pnl: cents(pnl),
       };
@@ -320,6 +325,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
     byMonth,
     openPositions,
     recentClosed: [...closed].reverse().slice(0, 20),
+    closedTrades: closed,
     cashFlows: cashFlows.reverse().slice(0, 20),
     unknownBasisProceeds: cents(unknownBasisProceeds),
     unknownBasisSymbols: [...unknownBasisSymbols].sort(),
@@ -375,6 +381,8 @@ export function mergePerformance(parts: { label: string; summary: PerformanceSum
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
   const cashFlows = parts.flatMap((p) => p.summary.cashFlows.map((f) => ({ ...f, account: p.label })))
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
+  const closedTrades = parts.flatMap((p) => p.summary.closedTrades.map((t) => ({ ...t, account: p.label })))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   return {
     rows: sums.reduce((n, s) => n + s.rows, 0),
@@ -396,7 +404,7 @@ export function mergePerformance(parts: { label: string; summary: PerformanceSum
       profitFactor: grossLoss > 0 ? Math.round((grossWin / grossLoss) * 100) / 100 : null,
       grossWin, grossLoss, largestWin, largestLoss,
     },
-    bySymbol, byMonth, openPositions, recentClosed, cashFlows,
+    bySymbol, byMonth, openPositions, recentClosed, closedTrades, cashFlows,
     unknownBasisProceeds: sum((s) => s.unknownBasisProceeds),
     unknownBasisSymbols: [...new Set(sums.flatMap((s) => s.unknownBasisSymbols))].sort(),
   };

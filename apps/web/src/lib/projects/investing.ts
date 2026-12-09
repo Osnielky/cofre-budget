@@ -29,6 +29,48 @@ export interface PeriodFigures {
 }
 export interface SeriesPoint { date: string; value: number }
 export interface PortfolioMonth { month: string; in: number; out: number; income: number; realized: number; fees: number }
+/** One closed trade from the engine (apps/api/src/investments/performance.ts `ClosedTrade`). */
+export interface ClosedTrade {
+  date: string; opened: string | null; symbol: string; account?: string; side: 'long' | 'short';
+  quantity: number; entry: number; exit: number; fees: number; pnl: number;
+}
+export type TradeFilter = 'all' | 'wins' | 'losses';
+
+export function filterTrades(trades: ClosedTrade[], filter: TradeFilter): ClosedTrade[] {
+  if (filter === 'wins') return trades.filter((t) => t.pnl > 0);
+  if (filter === 'losses') return trades.filter((t) => t.pnl < 0);
+  return trades;
+}
+
+export interface TradeStats {
+  count: number; wins: number; losses: number; winRate: number | null;
+  pnl: number; grossWin: number; grossLoss: number; best: ClosedTrade | null; worst: ClosedTrade | null;
+}
+const round2 = (n: number) => Math.round(n * 100) / 100 + 0;
+export function tradeStats(trades: ClosedTrade[]): TradeStats {
+  let wins = 0, losses = 0, grossWin = 0, grossLoss = 0, best: ClosedTrade | null = null, worst: ClosedTrade | null = null;
+  for (const t of trades) {
+    if (t.pnl > 0) { wins += 1; grossWin += t.pnl; if (!best || t.pnl > best.pnl) best = t; }
+    else if (t.pnl < 0) { losses += 1; grossLoss += -t.pnl; if (!worst || t.pnl < worst.pnl) worst = t; }
+  }
+  /* Win rate over every closed trade, break-evens included — the same rule as the engine's `trades.winRate`. */
+  return {
+    count: trades.length, wins, losses, winRate: trades.length ? Math.round((wins / trades.length) * 1000) / 10 : null,
+    pnl: round2(grossWin - grossLoss), grossWin: round2(grossWin), grossLoss: round2(grossLoss), best, worst,
+  };
+}
+
+/** The result as a share of the money put in (entry × quantity), one decimal; null when nothing was put in. */
+export function tradePct(t: Pick<ClosedTrade, 'pnl' | 'entry' | 'quantity'>): number | null {
+  const base = Math.abs(t.entry * t.quantity);
+  return base > 0 ? Math.round((t.pnl / base) * 1000) / 10 : null;
+}
+
+export function tradeFilterTabs(trades: ClosedTrade[]): { id: TradeFilter; label: string; count: number }[] {
+  const s = tradeStats(trades);
+  return [{ id: 'all', label: 'All', count: s.count }, { id: 'wins', label: 'Wins', count: s.wins }, { id: 'losses', label: 'Losses', count: s.losses }];
+}
+
 export interface Holding { symbol: string; name: string | null; account?: string; side: 'long' | 'short'; quantity: number; avgCost: number; costBasis: number; since: string }
 export interface AccountRef { id: string; bankName: string; accountName: string; accountType: string }
 export interface AccountPortfolio {
@@ -37,6 +79,7 @@ export interface AccountPortfolio {
   period: PeriodFigures;
   series: SeriesPoint[];
   byMonth: PortfolioMonth[];
+  trades: ClosedTrade[];
   holdings: Holding[];
   unknownBasisSymbols: string[];
 }
@@ -45,7 +88,7 @@ export interface ProjectPortfolio {
   /** As queried: a preset id or `YYYY-MM`. */
   period: string;
   accounts: AccountPortfolio[];
-  combined: { period: PeriodFigures; series: SeriesPoint[]; byMonth: PortfolioMonth[] };
+  combined: { period: PeriodFigures; series: SeriesPoint[]; byMonth: PortfolioMonth[]; trades: ClosedTrade[] };
 }
 
 export const PERIOD_TABS: readonly { id: PortfolioPeriod; label: string }[] = [

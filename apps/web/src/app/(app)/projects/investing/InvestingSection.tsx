@@ -11,7 +11,7 @@ import { makeChartTheme } from '@/components/dashboard/chartTheme';
 import { useNarrowScreen } from '@/hooks/useNarrowScreen';
 import PeriodPicker from '@/components/PeriodPicker';
 import { monthKey } from '@/lib/period';
-import { PERIOD_TABS, headlineLines, periodCaption, portfolioPeriodParam, unknownBasisNotice, type AccountPortfolio, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint } from '@/lib/projects/investing';
+import { PERIOD_TABS, filterTrades, headlineLines, periodCaption, portfolioPeriodParam, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, type AccountPortfolio, type ClosedTrade, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint, type TradeFilter } from '@/lib/projects/investing';
 import { accountStatusLine, ago, allocationSlices, kpiTiles, money, refreshableItems, signedPct, type AccountHoldings, type HoldingRow, type HoldingsResult, type KpiTile, type ProjectHoldings } from '@/lib/projects/holdings';
 import { panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
@@ -162,6 +162,8 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
       </div>
 
       <Positions result={result} withAccount={!hview && several} />
+
+      <ClosedTrades trades={view ? view.trades : data.combined.trades} withAccount={!view && several} />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <FlowsByMonth months={byMonth} />
@@ -488,6 +490,90 @@ function Positions({ result, withAccount }: { result: HoldingsResult | null; wit
               ? `Prices and values come from the broker${rows.some((h) => h.costSource === 'cofre') ? '; * cost from Cofre\'s trade history where the broker reports none' : ''}.${t?.unknownCost ? ` ${t.unknownCost} position${t.unknownCost === 1 ? ' has' : 's have'} no cost on record (bought before Cofre's history), so its P&L is left out of the total.` : ''}`
               : 'Current prices are not available for this account, so holdings show what you paid; the account value above comes from the balance.'}
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Closed trades in the period: every exit the engine matched to a purchase,
+      filterable to winners or losers, with the period's net, win rate, best and worst ── */
+const heldDays = (t: ClosedTrade) => (t.opened ? Math.max(0, Math.round((Date.parse(`${t.date}T12:00:00`) - Date.parse(`${t.opened}T12:00:00`)) / 86400000)) : null);
+const TRADES_SHOWN = 25;
+function ClosedTrades({ trades, withAccount }: { trades: ClosedTrade[]; withAccount: boolean }) {
+  const [filter, setFilter] = useState<TradeFilter>('all');
+  const [all, setAll] = useState(false);
+  const stats = tradeStats(trades);
+  const shown = filterTrades(trades, filter);
+  const rows = all ? shown : shown.slice(0, TRADES_SHOWN);
+  const th = 'py-1.5 pr-3 font-semibold';
+  const tabs = tradeFilterTabs(trades).map((t) => ({ id: t.id, label: t.label, count: t.count, tone: t.id === 'wins' ? 'green' as const : t.id === 'losses' ? 'rose' as const : undefined }));
+  return (
+    <div className="p-3 sm:p-4" style={panel} data-testid="investing-trades">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+        <div className="flex items-center gap-3 flex-wrap">
+          <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>Closed trades</p>
+          {trades.length > 0 && <StretchTabs items={tabs} value={filter} onChange={(f) => { setFilter(f); setAll(false); }} size="xs" role="radiogroup" ariaLabel="Which trades" />}
+        </div>
+        {stats.count > 0 && (
+          <p className="text-fine tabular-nums" style={{ color: 'var(--color-text-muted)' }} data-testid="investing-trades-summary">
+            Net <span className="font-semibold" style={{ color: TONE[toneOf(stats.pnl)] }}>{money(stats.pnl, true)}</span>
+            {stats.winRate != null && <> · win rate {stats.winRate}%</>}
+            {stats.best && <> · best <span style={{ color: 'var(--color-green)' }}>{money(stats.best.pnl, true)}</span></>}
+            {stats.worst && <> · worst <span style={{ color: 'var(--color-rose)' }}>{money(stats.worst.pnl, true)}</span></>}
+          </p>
+        )}
+      </div>
+      {trades.length === 0 ? (
+        <p className="text-xs px-3 py-5 text-center" style={{ color: 'var(--color-text-muted)' }}>No trades were closed in this period. Buys that are still open show under Positions.</p>
+      ) : shown.length === 0 ? (
+        <p className="text-xs px-3 py-5 text-center" style={{ color: 'var(--color-text-muted)' }}>{filter === 'wins' ? 'No winning trades in this period.' : 'No losing trades in this period.'}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            <thead>
+              <tr className="text-left text-fine uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
+                <th className={th}>Symbol</th>
+                {withAccount && <th className={`${th} hidden md:table-cell`}>Account</th>}
+                <th className={`${th} hidden sm:table-cell`}>Opened → closed</th>
+                <th className={`${th} text-right hidden sm:table-cell`}>Qty</th>
+                <th className={`${th} text-right hidden md:table-cell`}>Entry → exit</th>
+                <th className={`${th} text-right`}>P&L</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t, i) => {
+                const pct = tradePct(t);
+                const days = heldDays(t);
+                return (
+                  <tr key={`${t.account ?? ''}${t.symbol}${t.date}${i}`} style={{ borderTop: '1px solid var(--color-border)' }}>
+                    <td className="py-2 pr-3">
+                      <span className="font-bold" style={{ color: 'var(--color-text-primary)' }}>{t.symbol}</span>
+                      {t.side === 'short' && <span className="ml-1.5 text-fine font-semibold" style={{ color: 'var(--color-rose)' }}>short</span>}
+                      <span className="block sm:hidden text-fine" style={{ color: 'var(--color-text-muted)' }}>closed {shortDate(t.date)} · {qtyLabel(t.quantity)}</span>
+                      {withAccount && t.account && <span className="block text-fine md:hidden" style={{ color: 'var(--color-text-muted)' }}>{t.account}</span>}
+                    </td>
+                    {withAccount && <td className="py-2 pr-3 hidden md:table-cell">{t.account}</td>}
+                    <td className="py-2 pr-3 hidden sm:table-cell tabular-nums">
+                      {t.opened ? `${shortDate(t.opened)} → ` : ''}{shortDate(t.date)}
+                      {days != null && <span className="block text-fine" style={{ color: 'var(--color-text-muted)' }}>{days === 0 ? 'same day' : `${days} day${days === 1 ? '' : 's'}`}</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden sm:table-cell">{qtyLabel(t.quantity, false)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden md:table-cell">{money(t.entry)} → {money(t.exit)}</td>
+                    <td className="py-2 text-right tabular-nums">
+                      <span className="font-semibold" style={{ color: TONE[toneOf(t.pnl)] }}>{money(t.pnl, true)}</span>
+                      {pct != null && <span className="block text-fine" style={{ color: TONE[toneOf(t.pnl)] }}>{signedPct(pct)}</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {shown.length > TRADES_SHOWN && !all && (
+            <button type="button" onClick={() => setAll(true)} className="mt-2 text-fine font-semibold px-3 py-1.5 rounded-lg" style={{ color: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' }}>
+              Show all {shown.length} trades
+            </button>
+          )}
         </div>
       )}
     </div>

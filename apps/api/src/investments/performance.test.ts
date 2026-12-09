@@ -44,7 +44,8 @@ describe('computePerformance', () => {
     // cost per unit 240.10 (fee baked in), proceeds 250 × 10 − 1 closing fee
     expect(p.realizedPnl).toBe(98);
     expect(p.trades).toMatchObject({ total: 2, closed: 1, wins: 1, losses: 0, winRate: 100, avgWin: 98, avgLoss: null, profitFactor: null });
-    expect(p.recentClosed[0]).toEqual({ date: '2026-10-20', symbol: 'VTI', side: 'long', quantity: 10, entry: 240.1, exit: 250, fees: 1, pnl: 98 });
+    expect(p.recentClosed[0]).toEqual({ date: '2026-10-20', opened: '2026-10-01', symbol: 'VTI', side: 'long', quantity: 10, entry: 240.1, exit: 250, fees: 1, pnl: 98 });
+    expect(p.closedTrades).toEqual(p.recentClosed);
     expect(p.openPositions).toEqual([]);
     expect(p.bySymbol).toEqual([{ symbol: 'VTI', name: 'VTI Inc', realized: 98, closedTrades: 1, wins: 1, openQuantity: 0, avgCost: null, costBasis: 0, unknownBasis: false }]);
     expect(p.unknownBasisProceeds).toBe(0);
@@ -241,6 +242,8 @@ describe('mergePerformance', () => {
     ]);
     expect(merged.openPositions.map((p) => [p.symbol, p.account, p.quantity])).toEqual([['VTI', 'Schwab', 10], ['VTI', 'Futures', 1]]);
     expect(merged.recentClosed.map((t) => [t.date, t.account])).toEqual([['2026-09-10', 'Futures'], ['2026-09-03', 'Futures'], ['2026-08-20', 'Schwab']]);
+    // every closed trade, oldest first, labelled with its account
+    expect(merged.closedTrades.map((t) => [t.date, t.account])).toEqual([['2026-08-20', 'Schwab'], ['2026-09-03', 'Futures'], ['2026-09-10', 'Futures']]);
     expect(merged.cashFlows.map((f) => [f.date, f.kind, f.amount, f.account])).toEqual([
       ['2026-09-20', 'withdrawal', 300, 'Futures'],
       ['2026-09-01', 'contribution', 5000, 'Schwab'],
@@ -250,8 +253,8 @@ describe('mergePerformance', () => {
 
   it('a single part merges to itself', () => {
     const one = mergePerformance([{ label: 'Schwab', summary: schwab }]);
-    expect({ ...one, openPositions: [], recentClosed: [], cashFlows: [], trades: { ...one.trades, largestWin: null, largestLoss: null } })
-      .toEqual({ ...schwab, openPositions: [], recentClosed: [], cashFlows: [], trades: { ...schwab.trades, largestWin: null, largestLoss: null } });
+    expect({ ...one, openPositions: [], recentClosed: [], closedTrades: [], cashFlows: [], trades: { ...one.trades, largestWin: null, largestLoss: null } })
+      .toEqual({ ...schwab, openPositions: [], recentClosed: [], closedTrades: [], cashFlows: [], trades: { ...schwab.trades, largestWin: null, largestLoss: null } });
   });
 
   it('merges nothing into an empty summary', () => {

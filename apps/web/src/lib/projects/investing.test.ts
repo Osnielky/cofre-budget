@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERIOD_TABS, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, unknownBasisNotice, type PeriodFigures } from './investing';
+import { PERIOD_TABS, filterTrades, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, type ClosedTrade, type PeriodFigures } from './investing';
 
 const base: PeriodFigures = {
   from: '2026-01-01', to: '2026-11-18', startValue: 30000, firstKnownDate: '2025-06-01', endValue: 37800,
@@ -81,5 +81,31 @@ describe('portfolioPeriodParam', () => {
   it('sends the preset id otherwise', () => {
     expect(portfolioPeriodParam('ytd', '2026-11')).toBe('ytd');
     expect(portfolioPeriodParam('all', '2026-11')).toBe('all');
+  });
+});
+
+describe('closed trades', () => {
+  const trades: ClosedTrade[] = [
+    { date: '2026-11-20', opened: '2026-11-03', symbol: 'SOXL', side: 'long', quantity: 10, entry: 20, exit: 25, fees: 1, pnl: 49 },
+    { date: '2026-11-18', opened: '2026-11-18', symbol: 'TQQQ', side: 'long', quantity: 5, entry: 60, exit: 58, fees: 0, pnl: -10 },
+    { date: '2026-11-10', opened: '2026-10-01', symbol: 'NVDA', side: 'short', quantity: 2, entry: 100, exit: 90, fees: 0, pnl: 20 },
+    { date: '2026-11-05', opened: '2026-11-05', symbol: 'AAPL', side: 'long', quantity: 1, entry: 200, exit: 200, fees: 0, pnl: 0 },
+  ];
+  it('filterTrades keeps winners, losers or everything', () => {
+    expect(filterTrades(trades, 'wins').map((t) => t.symbol)).toEqual(['SOXL', 'NVDA']);
+    expect(filterTrades(trades, 'losses').map((t) => t.symbol)).toEqual(['TQQQ']);
+    expect(filterTrades(trades, 'all')).toHaveLength(4);
+  });
+  it('tradeStats counts, nets and finds the best and worst', () => {
+    expect(tradeStats(trades)).toEqual({ count: 4, wins: 2, losses: 1, winRate: 50, pnl: 59, grossWin: 69, grossLoss: 10, best: trades[0], worst: trades[1] });
+    expect(tradeStats([])).toEqual({ count: 0, wins: 0, losses: 0, winRate: null, pnl: 0, grossWin: 0, grossLoss: 0, best: null, worst: null });
+  });
+  it('tradePct is the result on the money put in (entry × quantity), signed', () => {
+    expect(tradePct(trades[0])).toBe(24.5);   // 49 on 200
+    expect(tradePct(trades[1])).toBe(-3.3);   // −10 on 300 → −3.33
+    expect(tradePct({ ...trades[0], entry: 0 })).toBeNull();
+  });
+  it('tradeFilterTabs carries the counts', () => {
+    expect(tradeFilterTabs(trades).map((t) => [t.id, t.count])).toEqual([['all', 4], ['wins', 2], ['losses', 1]]);
   });
 });

@@ -151,8 +151,8 @@ describe('combinePortfolios', () => {
 
   it('adds every figure and every point', () => {
     const c = combinePortfolios([
-      { period: a, series: series([1100, 1200]), byMonth: byMonth(100) },
-      { period: b, series: series([480, 450]), byMonth: byMonth(0) },
+      { period: a, series: series([1100, 1200]), byMonth: byMonth(100), trades: [] },
+      { period: b, series: series([480, 450]), byMonth: byMonth(0), trades: [] },
     ]);
     expect(c.period.startValue).toBe(1500);
     expect(c.period.endValue).toBe(1650);
@@ -167,8 +167,8 @@ describe('combinePortfolios', () => {
 
   it('one account without a start value makes the combined gain unknown too', () => {
     const c = combinePortfolios([
-      { period: a, series: series([1100, 1200]), byMonth: byMonth(100) },
-      { period: { ...b, startValue: null, gain: null, unrealized: null, firstKnownDate: '2026-11-10' }, series: [{ date: '2026-11-18', value: 450 }], byMonth: byMonth(0) },
+      { period: a, series: series([1100, 1200]), byMonth: byMonth(100), trades: [] },
+      { period: { ...b, startValue: null, gain: null, unrealized: null, firstKnownDate: '2026-11-10' }, series: [{ date: '2026-11-18', value: 450 }], byMonth: byMonth(0), trades: [] },
     ]);
     expect(c.period.startValue).toBeNull();
     expect(c.period.gain).toBeNull();
@@ -221,5 +221,27 @@ describe('a single month as the period', () => {
     expect(f.endValue).toBe(1200);
     expect(f.startValue).toBe(0);
     expect(f.gain).toBe(200);
+  });
+});
+
+describe('closed trades in the period', () => {
+  const rows = [
+    deposit('2026-10-01', 5000),
+    buy('2026-10-05', 'VTI', 4, 200), sell('2026-10-20', 'VTI', 4, 210),     // +40 in October
+    buy('2026-11-03', 'SOXL', 10, 20), sell('2026-11-20', 'SOXL', 10, 25),   // +50 in November
+    buy('2026-11-18', 'TQQQ', 5, 60), sell('2026-11-19', 'TQQQ', 5, 58),     // −10 in November
+  ];
+  const perf = computePerformance(rows);
+  it('are the engine trades closed inside the period, newest first, with their open date', () => {
+    const f = portfolioFigures({ performance: perf, rows, snapshots: [], from: '2026-11-01', to: '2026-11-30', today: '2026-12-09' });
+    expect(f.trades.map((t) => [t.symbol, t.date, t.opened, t.pnl])).toEqual([['SOXL', '2026-11-20', '2026-11-03', 50], ['TQQQ', '2026-11-19', '2026-11-18', -10]]);
+    expect(f.realized).toBe(40);
+  });
+  it('combinePortfolios labels each trade with its account and keeps them newest first', () => {
+    const part = (f: ReturnType<typeof portfolioFigures>, label: string) => { const { byMonth, series, trades, ...period } = f; return { period, byMonth, series, trades, label }; };
+    const a = portfolioFigures({ performance: perf, rows, snapshots: [], from: null, to: '2026-12-09', today: '2026-12-09' });
+    const b = portfolioFigures({ performance: computePerformance([buy('2026-11-10', 'NVDA', 1, 100), sell('2026-11-25', 'NVDA', 1, 120)]), rows: [], snapshots: [], from: null, to: '2026-12-09', today: '2026-12-09' });
+    const c = combinePortfolios([part(a, 'Schwab'), part(b, 'Fidelity')]);
+    expect(c.trades.map((t) => [t.symbol, t.account])).toEqual([['NVDA', 'Fidelity'], ['SOXL', 'Schwab'], ['TQQQ', 'Schwab'], ['VTI', 'Schwab']]);
   });
 });

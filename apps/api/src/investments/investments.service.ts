@@ -12,7 +12,7 @@ import { BalanceHistoryService } from '../bank-accounts/balance-history.service'
 import { PlaidService } from '../plaid/plaid.service';
 import { combineHoldings, composeAccountHoldings, type AccountHoldingsResult, type HoldingsReason } from './holdings';
 import type { AccountLiveHoldings } from '../plaid/holdings.mapper';
-import type { OpenPosition, SymbolSummary } from './performance';
+import type { ClosedTrade, OpenPosition, SymbolSummary } from './performance';
 
 /** One transaction row as the engine reads it. */
 export function toActivityRow(t: Transaction): ActivityRow {
@@ -58,6 +58,8 @@ export interface AccountPortfolio {
   period: PeriodFigures;
   series: SeriesPoint[];
   byMonth: PortfolioMonth[];
+  /** Closed inside the period, newest first. */
+  trades: ClosedTrade[];
   holdings: OpenPosition[];
   unknownBasisSymbols: string[];
   bySymbol: SymbolSummary[];
@@ -150,9 +152,9 @@ export class InvestmentsService {
     const snapshots = (await this.balances?.history([account.id]) ?? []).map((s) => ({ date: s.date, balance: Number(s.balance) }));
     const today = this.today();
     const { from, to } = periodRange(period, today);
-    const { byMonth, series, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
+    const { byMonth, series, trades, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
     return {
-      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth,
+      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth, trades,
       holdings: performance.openPositions, unknownBasisSymbols: performance.unknownBasisSymbols, bySymbol: performance.bySymbol,
     };
   }
@@ -170,7 +172,11 @@ export class InvestmentsService {
     const ordered = await this.followed(userId, project.id);
     const accounts: AccountPortfolio[] = [];
     for (const { link, account } of ordered) accounts.push(await this.portfolioOf(userId, account, link, period));
-    return { project: { id: project.id, name: project.name }, period: typeof period === 'object' ? period.month : period, accounts, combined: combinePortfolios(accounts) };
+    const label = (a: AccountRef) => ordered.filter((o) => o.account.bankName === a.bankName).length > 1 ? `${a.bankName} · ${a.accountName}` : a.bankName;
+    return {
+      project: { id: project.id, name: project.name }, period: typeof period === 'object' ? period.month : period, accounts,
+      combined: combinePortfolios(accounts.map((a) => ({ ...a, label: label(a.account) }))),
+    };
   }
 
   /** One account's positions: the broker's live feed (one Plaid call per item, shared through

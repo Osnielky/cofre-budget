@@ -8,7 +8,7 @@
    income and fees come from the engine's month buckets, and every period the UI
    offers is month-aligned so the two agree. */
 
-import { classifyActivity, type ActivityRow, type PerformanceSummary } from './performance';
+import { classifyActivity, type ActivityRow, type ClosedTrade, type PerformanceSummary } from './performance';
 
 export type PortfolioPeriodPreset = 'month' | 'ytd' | '12m' | 'all';
 export const PORTFOLIO_PERIODS: PortfolioPeriodPreset[] = ['month', 'ytd', '12m', 'all'];
@@ -141,9 +141,11 @@ export interface PortfolioFigures {
   period: PeriodFigures;
   series: SeriesPoint[];
   byMonth: PortfolioMonth[];
+  /** The trades closed inside the period, newest first (labelled with `account` when combined). */
+  trades: ClosedTrade[];
 }
 
-export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[] } {
+export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[]; trades: ClosedTrade[] } {
   const history = sorted(input.snapshots);
   const firstKnownDate = history[0]?.date ?? null;
   const open = input.from == null;
@@ -196,13 +198,14 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
     unknownBasisProceeds: input.performance.unknownBasisProceeds,
     byMonth: [...months.values()].map((m) => ({ ...m, in: cents(m.in), out: cents(m.out), income: cents(m.income), realized: cents(m.realized), fees: cents(m.fees) })),
     series: valueSeries(history, input.from, to),
+    trades: input.performance.closedTrades.filter((t) => t.date >= from && t.date <= to).reverse(),
   };
 }
 
 /** Several accounts' figures added together. The start value (and so the gain) is
     unknown as soon as one account's history starts inside the period; the value
     curve keeps only the dates every account has a point for. */
-export function combinePortfolios(parts: PortfolioFigures[]): PortfolioFigures {
+export function combinePortfolios(parts: (PortfolioFigures & { label?: string })[]): PortfolioFigures {
   const sum = (f: (p: PeriodFigures) => number) => cents(parts.reduce((s, p) => s + f(p.period), 0));
   const sumNullable = (f: (p: PeriodFigures) => number | null) =>
     parts.some((p) => f(p.period) == null) ? null : sum((p) => f(p) as number);
@@ -231,5 +234,7 @@ export function combinePortfolios(parts: PortfolioFigures[]): PortfolioFigures {
     b.in = cents(b.in + m.in); b.out = cents(b.out + m.out); b.income = cents(b.income + m.income); b.realized = cents(b.realized + m.realized); b.fees = cents(b.fees + m.fees);
     byMonthMap.set(m.month, b);
   }
-  return { period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)) };
+  const trades = parts.flatMap((p) => p.trades.map((t) => (p.label ? { ...t, account: p.label } : t)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  return { period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)), trades };
 }
