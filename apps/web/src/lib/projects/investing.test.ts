@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERIOD_TABS, headlineLines, investingHeadline, periodCaption, tileTone, unknownBasisNotice, type PeriodFigures } from './investing';
+import { PERIOD_TABS, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, unknownBasisNotice, type PeriodFigures } from './investing';
 
 const base: PeriodFigures = {
   from: '2026-01-01', to: '2026-11-18', startValue: 30000, firstKnownDate: '2025-06-01', endValue: 37800,
@@ -71,5 +71,15 @@ describe('investingHeadline', () => {
   it('reduces a project portfolio to the card figures', () => {
     expect(investingHeadline({ combined: { period: base } })).toEqual({ value: 37800, gain: 3300, added: 4500, startValue: 30000 });
     expect(investingHeadline({ combined: { period: { ...base, gain: null, startValue: null } } })).toEqual({ value: 37800, gain: null, added: 4500, startValue: null });
+  });
+});
+
+describe('portfolioPeriodParam', () => {
+  it('sends the chosen month when the Month tab is active', () => {
+    expect(portfolioPeriodParam('month', '2026-11')).toBe('2026-11');
+  });
+  it('sends the preset id otherwise', () => {
+    expect(portfolioPeriodParam('ytd', '2026-11')).toBe('ytd');
+    expect(portfolioPeriodParam('all', '2026-11')).toBe('all');
   });
 });

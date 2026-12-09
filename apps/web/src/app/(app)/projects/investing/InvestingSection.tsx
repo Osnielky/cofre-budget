@@ -9,7 +9,9 @@ import { BANKS } from '@/components/BankSelect';
 import { useThemeColors } from '@/components/ThemeProvider';
 import { makeChartTheme } from '@/components/dashboard/chartTheme';
 import { useNarrowScreen } from '@/hooks/useNarrowScreen';
-import { PERIOD_TABS, headlineLines, periodCaption, unknownBasisNotice, type AccountPortfolio, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint } from '@/lib/projects/investing';
+import PeriodPicker from '@/components/PeriodPicker';
+import { monthKey } from '@/lib/period';
+import { PERIOD_TABS, headlineLines, periodCaption, portfolioPeriodParam, unknownBasisNotice, type AccountPortfolio, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint } from '@/lib/projects/investing';
 import { accountStatusLine, ago, allocationSlices, kpiTiles, money, refreshableItems, signedPct, type AccountHoldings, type HoldingRow, type HoldingsResult, type KpiTile, type ProjectHoldings } from '@/lib/projects/holdings';
 import { panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
@@ -41,6 +43,9 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
   onProjectChanged: () => Promise<void>; onEditProject: () => void; onMoved: (target: { id: string; type: string }) => Promise<void>; refreshKey?: number;
 }) {
   const [period, setPeriod] = useState<PortfolioPeriod>('ytd');
+  /** The month shown while the Month tab is active; starts on the current one. */
+  const [month, setMonth] = useState<string>(() => monthKey(new Date()));
+  const periodParam = portfolioPeriodParam(period, month);
   const [data, setData] = useState<ProjectPortfolio | null>(null);
   const [holdings, setHoldings] = useState<ProjectHoldings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,12 +57,12 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
     const id = ++latest.current;
     setError(null);
     try {
-      const r = await fetch(`${API}/investments/portfolio?projectId=${encodeURIComponent(project.id)}&period=${period}`, { credentials: 'include' });
+      const r = await fetch(`${API}/investments/portfolio?projectId=${encodeURIComponent(project.id)}&period=${periodParam}`, { credentials: 'include' });
       if (!r.ok) throw new Error(`${r.status}`);
       const json = await r.json();
       if (id === latest.current) setData(json);
     } catch { if (id === latest.current) setError('Could not load the portfolio'); }
-  }, [project.id, period]);
+  }, [project.id, periodParam]);
   const loadHoldings = useCallback(async (fresh = false) => {
     try {
       const r = await fetch(`${API}/investments/holdings?projectId=${encodeURIComponent(project.id)}${fresh ? '&refresh=1' : ''}`, { credentials: 'include' });
@@ -119,6 +124,10 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <StretchTabs items={PERIOD_TABS} value={period} onChange={setPeriod} size="sm" ariaLabel="Period" />
+          {period === 'month' && (
+            <PeriodPicker mode="month" size="sm" ariaLabel="Month" value={{ kind: 'month', month }}
+              onChange={(p) => { if (p.kind === 'month') setMonth(p.month); }} />
+          )}
           {view && several && (
             <button type="button" onClick={() => onSelectAccount(null)} className="text-fine font-semibold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5"
               style={{ color: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' }} data-testid="investing-show-all">
@@ -186,7 +195,7 @@ function Hero({ f, scopeLabel }: { f: PeriodFigures; scopeLabel: string }) {
         <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>{scopeLabel} value</p>
         <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>{periodCaption(f)}</p>
       </div>
-      <p className="text-3xl sm:text-4xl font-bold tabular-nums leading-none" style={{ color: 'var(--color-text-primary)' }}>{lines.value.to}</p>
+      <p className="text-3xl sm:text-4xl font-bold tabular-nums leading-none" style={{ color: lines.value.to == null ? 'var(--color-text-muted)' : 'var(--color-text-primary)' }}>{lines.value.to ?? 'Value not known'}</p>
       {f.gain != null ? (
         <p className="flex items-baseline gap-2 flex-wrap text-sm">
           <span className="font-bold tabular-nums" style={{ color: TONE[lines.result.tone] }}>{lines.result.value}{lines.result.pct ? ` (${lines.result.pct})` : ''}</span>
@@ -269,7 +278,7 @@ function AccountRow({ projectId, h, p, selected, several, first, loaded, onSelec
       <div className="flex items-center gap-4 sm:gap-6 justify-between lg:justify-end flex-wrap">
         <div className="text-right">
           <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>Value</p>
-          <p className="text-sm font-bold tabular-nums" style={{ color: 'var(--color-text-primary)' }}>{p ? money(p.period.endValue) : '—'}</p>
+          <p className="text-sm font-bold tabular-nums" style={{ color: 'var(--color-text-primary)' }}>{p && p.period.endValue != null ? money(p.period.endValue) : '—'}</p>
           <p className="text-fine tabular-nums" style={{ color: TONE[toneOf(gain)] }}>{gain == null ? 'gain n/a yet' : `${money(gain, true)} this period`}</p>
         </div>
         <div className="text-right">

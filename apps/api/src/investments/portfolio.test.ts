@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computePerformance, type ActivityRow } from './performance';
-import { combinePortfolios, periodRange, portfolioFigures, valueAt, valueSeries, type Snapshot } from './portfolio';
+import { combinePortfolios, parsePortfolioPeriod, periodRange, portfolioFigures, valueAt, valueSeries, type Snapshot } from './portfolio';
 
 const row = (p: Partial<ActivityRow> & { date: string; amount: number }): ActivityRow => ({
   type: null, subtype: null, symbol: null, securityName: null, quantity: null, price: null, fees: null, name: p.name ?? 'row', ...p,
@@ -182,5 +182,44 @@ describe('combinePortfolios', () => {
     const c = combinePortfolios([]);
     expect(c.period.endValue).toBe(0);
     expect(c.series).toEqual([]);
+  });
+});
+
+describe('a single month as the period', () => {
+  it('parsePortfolioPeriod accepts the presets, a YYYY-MM month no later than this one, and defaults to ytd', () => {
+    expect(parsePortfolioPeriod(undefined, '2026-12-09')).toBe('ytd');
+    expect(parsePortfolioPeriod('all', '2026-12-09')).toBe('all');
+    expect(parsePortfolioPeriod('2026-11', '2026-12-09')).toEqual({ month: '2026-11' });
+    expect(parsePortfolioPeriod('2026-12', '2026-12-09')).toEqual({ month: '2026-12' });
+    expect(parsePortfolioPeriod('2027-01', '2026-12-09')).toBeNull();   // the future
+    expect(parsePortfolioPeriod('2026-13', '2026-12-09')).toBeNull();   // not a month
+    expect(parsePortfolioPeriod('week', '2026-12-09')).toBeNull();
+  });
+
+  it('periodRange covers a past month whole and the current month up to today', () => {
+    expect(periodRange({ month: '2026-11' }, '2026-12-09')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(periodRange({ month: '2026-02' }, '2026-12-09')).toEqual({ from: '2026-02-01', to: '2026-02-28' });
+    expect(periodRange({ month: '2026-12' }, '2026-12-09')).toEqual({ from: '2026-12-01', to: '2026-12-09' });
+  });
+
+  it('a past month before the balance history has no end value — never the live balance of today', () => {
+    const rows = [deposit('2026-11-02', 1000), buy('2026-11-03', 'VTI', 4, 200), sell('2026-11-20', 'VTI', 4, 250)];
+    const perf = computePerformance(rows);
+    const f = portfolioFigures({ performance: perf, rows, snapshots: snaps([['2026-12-02', 1300]]), from: '2026-11-01', to: '2026-11-30', today: '2026-12-09', liveBalance: 1300 });
+    expect(f.endValue).toBeNull();
+    expect(f.startValue).toBeNull();
+    expect(f.gain).toBeNull();
+    // What the month's trades made is still known from the engine.
+    expect(f.realized).toBe(200);
+    expect(f.contributions).toBe(1000);
+  });
+
+  it('a past month inside the balance history reads the value on its last day', () => {
+    const rows = [deposit('2026-11-02', 1000), buy('2026-11-03', 'VTI', 4, 200), sell('2026-11-20', 'VTI', 4, 250)];
+    const perf = computePerformance(rows);
+    const f = portfolioFigures({ performance: perf, rows, snapshots: snaps([['2026-10-31', 0], ['2026-11-30', 1200], ['2026-12-08', 1300]]), from: '2026-11-01', to: '2026-11-30', today: '2026-12-09', liveBalance: 1300 });
+    expect(f.endValue).toBe(1200);
+    expect(f.startValue).toBe(0);
+    expect(f.gain).toBe(200);
   });
 });

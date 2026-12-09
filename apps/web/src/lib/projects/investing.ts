@@ -5,12 +5,18 @@
 
 export type PortfolioPeriod = 'month' | 'ytd' | '12m' | 'all';
 
+/** The `?period=` value: the chosen `YYYY-MM` while the Month tab is active, else the preset id. */
+export function portfolioPeriodParam(period: PortfolioPeriod, month: string): string {
+  return period === 'month' ? month : period;
+}
+
 export interface PeriodFigures {
   from: string;
   to: string;
   startValue: number | null;
   firstKnownDate: string | null;
-  endValue: number;
+  /** Null for a past month the balance history does not reach. */
+  endValue: number | null;
   contributions: number;
   withdrawals: number;
   netDeposits: number;
@@ -36,13 +42,14 @@ export interface AccountPortfolio {
 }
 export interface ProjectPortfolio {
   project: { id: string; name: string };
-  period: PortfolioPeriod;
+  /** As queried: a preset id or `YYYY-MM`. */
+  period: string;
   accounts: AccountPortfolio[];
   combined: { period: PeriodFigures; series: SeriesPoint[]; byMonth: PortfolioMonth[] };
 }
 
 export const PERIOD_TABS: readonly { id: PortfolioPeriod; label: string }[] = [
-  { id: 'month', label: 'This month' },
+  { id: 'month', label: 'Month' },
   { id: 'ytd', label: 'YTD' },
   { id: '12m', label: '12 months' },
   { id: 'all', label: 'All time' },
@@ -61,7 +68,7 @@ export function periodCaption(f: Pick<PeriodFigures, 'from' | 'to'>): string {
 }
 
 export interface HeadlineLines {
-  value: { label: string; from: string | null; to: string };
+  value: { label: string; from: string | null; to: string | null };
   moved: { label: string; value: string; detail: string };
   result: { label: string; value: string; tone: 'up' | 'down' | 'flat'; pct: string | null; note: string | null };
 }
@@ -73,12 +80,14 @@ export function headlineLines(f: PeriodFigures): HeadlineLines {
   const pct = gain != null && f.startValue != null && f.startValue > 0 ? `${gain >= 0 ? '+' : '-'}${(Math.abs(gain) / f.startValue * 100).toFixed(1)}%` : null;
   let note: string | null = null;
   if (gain == null) {
-    note = f.firstKnownDate
-      ? `Value history starts ${longDate(f.firstKnownDate)} — the gain for this period is known from the next one on.`
-      : 'No value history yet — today\'s balance is recorded from now on.';
+    note = f.endValue == null && f.firstKnownDate
+      ? `Value history starts ${longDate(f.firstKnownDate)} — this month's value and gain are not known; what the trades made is.`
+      : f.firstKnownDate
+        ? `Value history starts ${longDate(f.firstKnownDate)} — the gain for this period is known from the next one on.`
+        : 'No value history yet — today\'s balance is recorded from now on.';
   }
   return {
-    value: { label: 'Account value', from: f.startValue == null ? null : whole(f.startValue), to: whole(f.endValue) },
+    value: { label: 'Account value', from: f.startValue == null ? null : whole(f.startValue), to: f.endValue == null ? null : whole(f.endValue) },
     moved: { label: tookOut ? 'You took out' : 'You added', value: signedWhole(f.netDeposits), detail: `${whole(f.contributions)} in · ${whole(f.withdrawals)} out` },
     result: {
       label: gain != null && gain < 0 ? 'Loss' : 'Gain',
@@ -106,7 +115,7 @@ export function unknownBasisNotice(symbols: string[], proceeds: number): string 
 }
 
 /** What the Projects overview card shows for an investing project. */
-export interface InvestingHeadline { value: number; gain: number | null; added: number; startValue: number | null }
+export interface InvestingHeadline { value: number | null; gain: number | null; added: number; startValue: number | null }
 export function investingHeadline(p: { combined: { period: Pick<PeriodFigures, 'endValue' | 'gain' | 'netDeposits' | 'startValue'> } }): InvestingHeadline {
   const f = p.combined.period;
   return { value: f.endValue, gain: f.gain, added: f.netDeposits, startValue: f.startValue };

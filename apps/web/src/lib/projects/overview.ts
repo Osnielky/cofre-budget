@@ -23,7 +23,7 @@ export interface OverviewProject {
 /** Realized trading numbers a trading card adds once the performance request lands. */
 export interface TradingHeadline { realizedPnl: number; winRate: number | null; closed: number }
 /** Value, YTD gain and YTD net deposits an investing card adds once the portfolio request lands (lib/projects/investing.ts). */
-export interface InvestingHeadline { value: number; gain: number | null; added: number; startValue: number | null }
+export interface InvestingHeadline { value: number | null; gain: number | null; added: number; startValue: number | null }
 
 export interface Figure {
   label: string;
@@ -85,7 +85,7 @@ export function headlineFigures(p: OverviewProject, trading?: TradingHeadline | 
     const gain = investing?.gain ?? null;
     const added = investing?.added ?? 0;
     return [
-      { label: 'Value', value: investing ? money(investing.value) : '…', tone: 'flat' },
+      { label: 'Value', value: investing ? (investing.value == null ? '—' : money(investing.value)) : '…', tone: 'flat' },
       { label: 'Gain YTD', value: gain == null ? '—' : money(gain, true), tone: gain == null ? 'flat' : tone(gain) },
       { label: added < 0 ? 'Taken out YTD' : 'Added YTD', value: investing ? money(added, true) : '…', tone: 'flat' },
     ];

@@ -64,7 +64,8 @@ export interface AccountPortfolio {
 }
 export interface ProjectPortfolio {
   project: { id: string; name: string };
-  period: PortfolioPeriod;
+  /** The period as queried: a preset id or `YYYY-MM`. */
+  period: string;
   accounts: AccountPortfolio[];
   combined: PortfolioFigures;
 }
@@ -169,7 +170,7 @@ export class InvestmentsService {
     const ordered = await this.followed(userId, project.id);
     const accounts: AccountPortfolio[] = [];
     for (const { link, account } of ordered) accounts.push(await this.portfolioOf(userId, account, link, period));
-    return { project: { id: project.id, name: project.name }, period, accounts, combined: combinePortfolios(accounts) };
+    return { project: { id: project.id, name: project.name }, period: typeof period === 'object' ? period.month : period, accounts, combined: combinePortfolios(accounts) };
   }
 
   /** One account's positions: the broker's live feed (one Plaid call per item, shared through

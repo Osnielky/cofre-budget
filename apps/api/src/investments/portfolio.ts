@@ -10,8 +10,19 @@
 
 import { classifyActivity, type ActivityRow, type PerformanceSummary } from './performance';
 
-export type PortfolioPeriod = 'month' | 'ytd' | '12m' | 'all';
-export const PORTFOLIO_PERIODS: PortfolioPeriod[] = ['month', 'ytd', '12m', 'all'];
+export type PortfolioPeriodPreset = 'month' | 'ytd' | '12m' | 'all';
+export const PORTFOLIO_PERIODS: PortfolioPeriodPreset[] = ['month', 'ytd', '12m', 'all'];
+/** A preset, or one calendar month (`{ month: 'YYYY-MM' }`, sent as `?period=YYYY-MM`). */
+export type PortfolioPeriod = PortfolioPeriodPreset | { month: string };
+
+/** The `?period=` query → a period, `'ytd'` when absent, null when it is neither a
+    preset nor a real month up to the current one. */
+export function parsePortfolioPeriod(raw: string | undefined, today: string): PortfolioPeriod | null {
+  if (!raw) return 'ytd';
+  if ((PORTFOLIO_PERIODS as string[]).includes(raw)) return raw as PortfolioPeriodPreset;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(raw)) return null;
+  return raw <= today.slice(0, 7) ? { month: raw } : null;
+}
 
 export interface Snapshot { date: string; balance: number }
 export interface SeriesPoint { date: string; value: number }
@@ -24,7 +35,9 @@ export interface PeriodFigures {
   startValue: number | null;
   /** First day a balance was recorded, or null when there is none yet. */
   firstKnownDate: string | null;
-  endValue: number;
+  /** Value on `to`: the snapshot that day (or the live balance when `to` is today); null for
+      a past period the balance history does not reach. */
+  endValue: number | null;
   contributions: number;
   withdrawals: number;
   /** contributions − withdrawals */
@@ -71,6 +84,10 @@ function monthsBetween(from: string, to: string): string[] {
 /** The dates a period covers; `from` is null for all time. */
 export function periodRange(period: PortfolioPeriod, today: string): { from: string | null; to: string } {
   const month = monthOf(today);
+  if (typeof period === 'object') {
+    const end = monthEnd(period.month);
+    return { from: `${period.month}-01`, to: end < today ? end : today };
+  }
   switch (period) {
     case 'month': return { from: `${month}-01`, to: today };
     case 'ytd': return { from: `${today.slice(0, 4)}-01-01`, to: today };
@@ -140,7 +157,9 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
     startValue = valueAt(history, dayBefore(from));
     if (startValue == null && firstKnownDate === from) startValue = Number(history[0].balance);
   }
-  const endValue = valueAt(history, to) ?? (input.liveBalance != null ? Number(input.liveBalance) : 0);
+  /* The live balance only stands in for today; a past month the history does not
+     reach has no end value rather than today's. */
+  const endValue = valueAt(history, to) ?? (to === input.today && input.liveBalance != null ? Number(input.liveBalance) : to === input.today ? 0 : null);
 
   const months = new Map<string, PortfolioMonth>(
     monthsBetween(from, to).map((month) => [month, { month, in: 0, out: 0, income: 0, realized: 0, fees: 0 }]),
@@ -166,10 +185,10 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
   }
 
   const netDeposits = contributions - withdrawals;
-  const gain = startValue == null ? null : endValue - startValue - netDeposits;
+  const gain = startValue == null || endValue == null ? null : endValue - startValue - netDeposits;
   const unrealized = gain == null ? null : gain - realized - income + fees;
   return {
-    from, to, startValue, firstKnownDate, endValue: cents(endValue),
+    from, to, startValue, firstKnownDate, endValue: endValue == null ? null : cents(endValue),
     contributions: cents(contributions), withdrawals: cents(withdrawals), netDeposits: cents(netDeposits),
     gain: gain == null ? null : cents(gain),
     realized: cents(realized), income: cents(income), fees: cents(fees),
@@ -193,7 +212,7 @@ export function combinePortfolios(parts: PortfolioFigures[]): PortfolioFigures {
     from: first?.from ?? '', to: first?.to ?? '',
     startValue: parts.length ? sumNullable((p) => p.startValue) : null,
     firstKnownDate: knownDates.some((d) => d == null) ? null : knownDates.reduce((a, b) => (a! > b! ? a : b), knownDates[0] ?? null),
-    endValue: sum((p) => p.endValue),
+    endValue: parts.length ? sumNullable((p) => p.endValue) : 0,
     contributions: sum((p) => p.contributions), withdrawals: sum((p) => p.withdrawals), netDeposits: sum((p) => p.netDeposits),
     gain: parts.length ? sumNullable((p) => p.gain) : null,
     realized: sum((p) => p.realized), income: sum((p) => p.income), fees: sum((p) => p.fees),
