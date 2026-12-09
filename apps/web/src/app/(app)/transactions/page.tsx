@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import RecurringPanel, { emptyRecurring, occurrenceDates, type RecurringState } from '@/components/RecurringPanel';
@@ -42,6 +42,7 @@ import LinkTransferModal from '@/components/LinkTransferModal';
 import StatStrip from './StatStrip';
 import CategoryChooser from '@/components/transactions/CategoryChooser';
 import { useNarrowScreen } from '@/hooks/useNarrowScreen';
+import { placeMenu, type MenuAnchor, type MenuPlacement } from '@/lib/ui/menuPlacement';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
@@ -49,6 +50,8 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
    owned by the bank feed — the next sync would bring a deleted one back — so
    they get no delete control rather than one that fails. */
 const DELETABLE_SOURCES = new Set(['manual', 'recurring', 'csv']);
+/** Width of the per-row ⋮ / delete-confirm menu (a fixed portal, see `placeMenu`). */
+const ROW_MENU_WIDTH = 210;
 
 interface PickerPos { top: number; left: number; width: number; maxHeight: number; origin: string }
 
@@ -243,7 +246,8 @@ export default function TransactionsPage() {
   const [pickerTransferStep, setPickerTransferStep]   = useState(false);
   const [pickerSearch, setPickerSearch]               = useState('');
   const [rowMenuTxId, setRowMenuTxId] = useState<string | null>(null);
-  const [rowMenuPos, setRowMenuPos]   = useState<{ top: number; left: number } | null>(null);
+  const [rowMenuAnchor, setRowMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [rowMenuPos, setRowMenuPos]   = useState<MenuPlacement | null>(null);
   const [deletingRuleId, setDeletingRuleId] = useState<string | null>(null);
   const rowMenuRef = useRef<HTMLDivElement>(null);
   const [transferMatches, setTransferMatches]         = useState<TransferMatch[]>([]);
@@ -469,6 +473,24 @@ export default function TransactionsPage() {
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [openPickerId, showImportPicker]);
+
+  /** The row menu is a fixed portal: it opens under its trigger, right-aligned,
+   *  and flips above it when the row sits near the bottom of the window. The
+   *  first paint uses the trigger alone (height unknown); the layout effect then
+   *  measures the rendered menu and re-places it before the user sees it, and
+   *  again whenever its content changes (action list ↔ delete confirm). */
+  const openRowMenuAt = (trigger: HTMLElement) => {
+    const r = trigger.getBoundingClientRect();
+    const anchor = { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    setRowMenuAnchor(anchor);
+    setRowMenuPos(placeMenu(anchor, { width: ROW_MENU_WIDTH, height: 0 }, { width: window.innerWidth, height: window.innerHeight }));
+  };
+  useLayoutEffect(() => {
+    const el = rowMenuRef.current;
+    if (!rowMenuTxId || !rowMenuAnchor || !el) return;
+    const next = placeMenu(rowMenuAnchor, { width: ROW_MENU_WIDTH, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight });
+    setRowMenuPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+  }, [rowMenuTxId, rowMenuAnchor, deleteConfirmId, deletingRuleId, narrow]);
 
   useEffect(() => {
     function onDown(e: MouseEvent) {
@@ -2462,8 +2484,7 @@ export default function TransactionsPage() {
                               <button
                                 onClick={(e) => {
                                   if (deleteConfirmId === tx.id) { setRowMenuTxId(null); setDeleteConfirmId(null); return; }
-                                  const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
-                                  setRowMenuPos({ top: rect.bottom + 6, left: Math.max(4, rect.right - 210) });
+                                  openRowMenuAt(e.currentTarget as HTMLButtonElement);
                                   setRowMenuTxId(tx.id);
                                   setDeleteConfirmId(tx.id);
                                 }}
@@ -2478,8 +2499,7 @@ export default function TransactionsPage() {
                               <button
                                 onClick={(e) => {
                                   if (rowMenuTxId === tx.id) { setRowMenuTxId(null); setDeleteConfirmId(null); return; }
-                                  const rect = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
-                                  setRowMenuPos({ top: rect.bottom + 6, left: Math.max(4, rect.right - 210) });
+                                  openRowMenuAt(e.currentTarget as HTMLButtonElement);
                                   setRowMenuTxId(tx.id);
                                   setDeleteConfirmId(null);
                                 }}
@@ -2492,7 +2512,7 @@ export default function TransactionsPage() {
 
                             {rowMenuTxId === tx.id && rowMenuPos && createPortal(
                               <div ref={rowMenuRef} className="py-1 rounded-xl overflow-hidden"
-                                style={{ ...glass, position: 'fixed', top: rowMenuPos.top, left: rowMenuPos.left, width: '210px', zIndex: 9999 }}>
+                                style={{ ...glass, position: 'fixed', top: rowMenuPos.top, left: rowMenuPos.left, width: ROW_MENU_WIDTH, zIndex: 9999 }}>
                                 {deleteConfirmId === tx.id ? (
                                   <div className="px-3 py-2.5">
                                     <p className="text-xs font-semibold mb-1.5">
