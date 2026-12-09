@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import AccountTypeIcon from './AccountTypeIcon';
 import LinkIcon from './LinkIcon';
 import InfoIcon from './InfoIcon';
+import { StretchTabs, type StretchTabItem } from './ui/StretchTabs';
 import { accountTypeLabel } from '@/lib/accountTypes';
 import { transferKindOptions, explainTransfer, KIND_LABELS, type TransferKind } from '@/lib/transactions/transferKind';
 import {
@@ -73,11 +74,12 @@ function Panel({ side, tx: panelTx, account, currentTxId, onChange }: {
   const amt = panelTx ? amountOf(panelTx) : null;
 
   return (
-    <div className="flex-1 min-w-0 p-4 rounded-2xl"
+    <div className="flex-1 min-w-0 p-3.5 sm:p-4 rounded-2xl"
       style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-      <div className="flex items-start justify-between gap-2 mb-3">
+      <div className="flex items-start justify-between gap-2 mb-2.5">
         <p className="text-fine font-bold uppercase tracking-widest" style={{ color: 'var(--color-text-muted)' }}>
-          {isFrom ? 'From · Sending account' : 'To · Receiving account'}
+          <span className="sm:hidden">{isFrom ? 'From' : 'To'}</span>
+          <span className="hidden sm:inline">{isFrom ? 'From · Sending account' : 'To · Receiving account'}</span>
         </p>
         {panelTx && (
           <span className="text-fine font-bold px-2 py-0.5 rounded-full shrink-0"
@@ -90,18 +92,18 @@ function Panel({ side, tx: panelTx, account, currentTxId, onChange }: {
       </div>
 
       {!panelTx && !account ? (
-        <p className="text-xs py-8 text-center" style={{ color: 'var(--color-text-muted)' }}>
+        <p className="text-xs py-4 sm:py-8 text-center" style={{ color: 'var(--color-text-muted)' }}>
           Choose the {isFrom ? 'source' : 'destination'} below.
         </p>
       ) : (
         <>
-          <div className="flex items-center gap-3 mb-3">
-            <span className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+          <div className="flex items-center gap-3 mb-2.5 sm:mb-3">
+            <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0"
               style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
               <AccountTypeIcon type={acct?.accountType ?? ''} size={20} />
             </span>
-            <div className="min-w-0">
-              <p className="text-base font-bold truncate" style={{ color: 'var(--color-text-primary)' }}>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-bold truncate" style={{ color: 'var(--color-text-primary)' }}>
                 {acct?.bankName ?? 'Account'}
               </p>
               <p className="text-xs truncate" style={{ color: 'var(--color-text-muted)' }}>
@@ -109,25 +111,35 @@ function Panel({ side, tx: panelTx, account, currentTxId, onChange }: {
                 {acct?.last4 ? ` ••${acct.last4}` : ''}
               </p>
             </div>
+            {/* Phones: the amount shares the account row so the panel stays short. */}
+            {amt !== null && (
+              <div className="sm:hidden text-right shrink-0">
+                <p className="text-xl font-black tabular-nums leading-tight"
+                  style={{ color: amt < 0 ? 'var(--color-rose)' : 'var(--color-green)' }}>
+                  {money(amt)}
+                </p>
+                <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>{amt < 0 ? 'Outgoing' : 'Incoming'}</p>
+              </div>
+            )}
           </div>
 
           {amt !== null && (
-            <>
+            <div className="hidden sm:block mb-3">
               <p className="text-3xl font-black tabular-nums leading-tight"
                 style={{ color: amt < 0 ? 'var(--color-rose)' : 'var(--color-green)' }}>
                 {money(amt)}
               </p>
-              <p className="text-xs mb-3" style={{ color: 'var(--color-text-muted)' }}>
+              <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                 {amt < 0 ? 'Outgoing transaction' : 'Incoming transaction'}
               </p>
-            </>
+            </div>
           )}
 
           {panelTx && (
-            <div className="flex flex-col gap-2.5 pt-3" style={{ borderTop: '1px solid var(--color-border)' }}>
+            <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 pt-2.5 sm:pt-3" style={{ borderTop: '1px solid var(--color-border)' }}>
               <div>
                 <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>Posted date</p>
-                <p className="text-xs font-semibold" style={{ color: 'var(--color-text-primary)' }}>{prettyDate(panelTx.date)}</p>
+                <p className="text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--color-text-primary)' }}>{prettyDate(panelTx.date)}</p>
               </div>
               <div className="min-w-0">
                 <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>Description</p>
@@ -138,7 +150,7 @@ function Panel({ side, tx: panelTx, account, currentTxId, onChange }: {
 
           {panelTx && !isCurrent && (
             <button type="button" onClick={onChange}
-              className="w-full flex items-center justify-center gap-2 mt-3 py-2 rounded-xl text-xs font-semibold transition-colors hover:bg-[var(--color-elevated)]"
+              className="w-full flex items-center justify-center gap-2 mt-2.5 sm:mt-3 py-1.5 sm:py-2 rounded-xl text-xs font-semibold transition-colors hover:bg-[var(--color-elevated)]"
               style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
               Change {isFrom ? 'source' : 'destination'} transaction
             </button>
@@ -288,37 +300,40 @@ export default function LinkTransferModal({
 
   /* The cash tab is named for the direction of this transaction: an ATM
      withdrawal lands in cash, a cash deposit comes out of it. */
-  const TABS: { id: Tab; label: string }[] = [
-    { id: 'suggested', label: 'Suggested match' },
-    { id: 'find', label: 'Find a transaction' },
-    { id: 'cash', label: srcIsOutgoing ? 'To My Cash' : 'From My Cash' },
+  const TABS: StretchTabItem<Tab>[] = [
+    { id: 'suggested', label: <><span className="sm:hidden">Suggested</span><span className="hidden sm:inline">Suggested match</span></>, tone: 'violet' },
+    { id: 'find', label: <><span className="sm:hidden">Find</span><span className="hidden sm:inline">Find a transaction</span></>, tone: 'violet' },
+    { id: 'cash', label: srcIsOutgoing ? 'To My Cash' : 'From My Cash', tone: 'violet' },
   ];
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 overflow-y-auto"
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)' }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label="Link a transfer"
-        className="w-full max-w-4xl my-auto flex flex-col rounded-2xl overflow-hidden"
+      {/* Capped at the viewport: the header and the footer with the Link button stay put
+          and the middle scrolls, so the action is never below the fold on a short window.
+          Below sm it is a bottom sheet. */}
+      <div role="dialog" aria-modal="true" aria-label="Link a transfer" data-testid="link-transfer-dialog"
+        className="w-full max-w-4xl flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)]"
         style={{ background: 'var(--color-elevated)', border: 'var(--glass-border)', boxShadow: 'var(--glass-shadow)' }}>
 
         {/* Header */}
-        <div className="flex items-start gap-4 px-5 sm:px-6 py-5">
-          <span className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
+        <div className="flex items-start gap-3 sm:gap-4 px-4 sm:px-6 pt-3.5 sm:pt-4 pb-3 shrink-0">
+          <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
             style={{ background: 'color-mix(in srgb, var(--color-violet) 20%, transparent)', color: 'var(--color-violet)' }}>
-            <LinkIcon size={22} />
+            <LinkIcon size={20} />
           </span>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
-              <h2 className="text-2xl font-black leading-tight" style={{ color: 'var(--color-text-primary)' }}>Link a transfer</h2>
+              <h2 className="text-lg sm:text-xl font-black leading-tight" style={{ color: 'var(--color-text-primary)' }}>Link a transfer</h2>
               <button type="button" onClick={() => setInfoOpen((v) => !v)} aria-label="What is this for?"
                 className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 hover:opacity-75"
                 style={{ color: infoOpen ? 'var(--color-violet)' : 'var(--color-text-muted)' }}>
                 <InfoIcon size={14} />
               </button>
             </div>
-            <p className="text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
-              See where the money came from and where it arrived.
+            <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+              See where the money came from and where it arrived. Only your records are connected — no money moves.
             </p>
           </div>
           <button onClick={onClose} aria-label="Close"
@@ -326,7 +341,12 @@ export default function LinkTransferModal({
             style={{ color: 'var(--color-text-muted)' }}>✕</button>
         </div>
 
-        <div className="px-5 sm:px-6 pb-5 flex flex-col gap-4">
+        {/* Tabs — pinned with the header so they stay reachable while the body scrolls. */}
+        <div className="px-4 sm:px-6 pb-3 shrink-0" style={{ borderBottom: '1px solid var(--color-border)' }}>
+          <StretchTabs items={TABS} value={tab} onChange={setTab} role="tablist" ariaLabel="How to find the other side" size="md" />
+        </div>
+
+        <div className="px-4 sm:px-6 py-4 flex flex-col gap-4 overflow-y-auto min-h-0 flex-1">
           {infoOpen && (
             <p className="text-fine leading-snug p-3 rounded-xl"
               style={{ background: 'color-mix(in srgb, var(--color-violet) 10%, transparent)', color: 'var(--color-text-secondary)' }}>
@@ -335,36 +355,12 @@ export default function LinkTransferModal({
             </p>
           )}
 
-          {/* Reassurance */}
-          <div className="flex items-center gap-3 px-4 py-3 rounded-xl"
-            style={{ background: 'color-mix(in srgb, var(--color-sky) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--color-sky) 25%, transparent)' }}>
-            <span className="shrink-0" style={{ color: 'var(--color-sky)' }}><InfoIcon size={16} /></span>
-            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              Connects your transaction records. No money will be moved.
-            </p>
-          </div>
-
-          {/* Tabs */}
-          <div role="tablist" className="grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 rounded-xl"
-            style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-            {TABS.map((t) => (
-              <button key={t.id} role="tab" aria-selected={tab === t.id} type="button"
-                onClick={() => setTab(t.id)}
-                className="py-2.5 rounded-lg text-sm font-semibold transition-all"
-                style={tab === t.id
-                  ? { background: 'var(--color-violet)', color: '#fff' }
-                  : { color: 'var(--color-text-secondary)' }}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-
           {/* The pair */}
-          <div className="relative flex flex-col md:flex-row gap-3 md:gap-6 items-stretch">
+          <div className="relative flex flex-col md:flex-row gap-2 md:gap-6 items-stretch">
             <Panel side="from" tx={from as TransferTx | null} account={!from && !srcIsOutgoing ? chosenAccount : null}
               currentTxId={tx.id} onChange={() => setTab('find')} />
             <div className="flex md:absolute md:inset-y-0 md:left-1/2 md:-translate-x-1/2 items-center justify-center z-10">
-              <span className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 rotate-90 md:rotate-0"
+              <span className="w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center shrink-0 rotate-90 md:rotate-0"
                 style={{ background: 'var(--color-elevated)', border: '1.5px solid var(--color-violet)', color: 'var(--color-violet)' }}>
                 →
               </span>
@@ -426,7 +422,7 @@ export default function LinkTransferModal({
                 Looking within {SEARCH_WINDOW_DAYS} days either side of {prettyDate(tx.date)}. Transactions already
                 linked to another transfer are not shown.
               </p>
-              <div className="flex flex-col gap-1.5 max-h-64 overflow-y-auto">
+              <div className="flex flex-col gap-1.5 max-h-48 sm:max-h-56 overflow-y-auto">
                 {poolLoading && <p className="text-xs py-4 text-center" style={{ color: 'var(--color-text-muted)' }}>Loading transactions…</p>}
                 {!poolLoading && results.length === 0 && (
                   <p className="text-xs py-4 text-center" style={{ color: 'var(--color-text-muted)' }}>
@@ -533,15 +529,14 @@ export default function LinkTransferModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4"
-          style={{ borderTop: '1px solid var(--color-border)' }}>
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 shrink-0"
+          style={{ borderTop: '1px solid var(--color-border)', paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
           <button onClick={onClose}
             className="px-5 py-2.5 text-sm font-medium rounded-xl hover:bg-[var(--color-surface)] transition-colors"
             style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Cancel</button>
-          <button disabled={!hasSelection || linking} onClick={submit}
-            className="flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white rounded-xl hover:brightness-110 disabled:opacity-40 transition-all"
-            style={{ background: hasSelection ? 'var(--color-violet)' : '#6B6B8A' }}>
-            <LinkIcon size={15} color="#fff" />
+          <button disabled={!hasSelection || linking} onClick={submit} data-testid="link-transfer-submit"
+            className="btn-gold flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-bold rounded-xl disabled:opacity-40 disabled:cursor-not-allowed transition-all min-w-0">
+            <LinkIcon size={15} />
             {linking ? 'Linking…'
               : chosenAccount ? `Link to ${chosenAccount.accountName}`
               : hasSelection ? 'Link transactions'
