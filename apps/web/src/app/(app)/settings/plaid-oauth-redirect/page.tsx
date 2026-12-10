@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { usePlaidLink } from 'react-plaid-link';
 import type { PreviewExchangeResult } from '@/components/PlaidMergeReviewModal';
 import { InstitutionLimitError } from '@/lib/connect-bank-error';
+import { addAccountsNotice } from '@/lib/plaid/addAccounts';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
@@ -37,6 +38,7 @@ export default function PlaidOAuthRedirectPage() {
     sessionStorage.removeItem('plaidLinkToken');
     sessionStorage.removeItem('plaidLinkMode');
     sessionStorage.removeItem('plaidReconnectItemId');
+    sessionStorage.removeItem('plaidReconnectBank');
   };
 
   const onSuccess = async (publicToken: string, metadata: any) => {
@@ -47,6 +49,18 @@ export default function PlaidOAuthRedirectPage() {
         if (itemId) await fetch(`${API}/plaid/liabilities/${itemId}/complete`, { method: 'POST', credentials: 'include' }).catch(() => null);
         clearHandoffState();
         router.replace('/cards');
+        return;
+      }
+      if (mode === 'add-accounts') {
+        const itemId = sessionStorage.getItem('plaidReconnectItemId');
+        const bank = sessionStorage.getItem('plaidReconnectBank') || metadata?.institution?.name || 'the bank';
+        if (itemId) {
+          const res = await fetch(`${API}/plaid/add-accounts/${itemId}/complete`, { method: 'POST', credentials: 'include' }).catch(() => null);
+          const body = res?.ok ? await res.json().catch(() => null) : null;
+          sessionStorage.setItem('plaidPendingNotice', addAccountsNotice(Array.isArray(body?.added) ? body.added : [], bank));
+        }
+        clearHandoffState();
+        router.replace('/settings');
         return;
       }
       if (mode === 'investments') {

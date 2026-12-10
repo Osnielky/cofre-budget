@@ -254,6 +254,16 @@ count, stat and Ask Cofre's default list (`lib/transactions/trades.ts`).
   each once) before inserting. Until then the review dialog's merge is safe for
   checking / credit only; a brokerage with imported trades should be cleared first.
 
+## Bank connections
+
+- **New accounts at a connected bank** — shipped 2026-12-10: sync adopts accounts Plaid
+  lists that Cofre has no row for, the `NEW_ACCOUNTS_AVAILABLE` webhook flags the bank
+  and Settings has "+ Add accounts" (Link update mode with account selection). Left:
+  an adopted account is always a new row — if the user already tracked it by hand
+  (CSV import), the merge-review dialog does not run for it; offer the review there.
+  Also: the flag is only cleared by "Add accounts", not when a sync adopts the account
+  on its own.
+
 ## Investing projects follow-ups (2026-12-02)
 
 Spec: [docs/superpowers/specs/2026-12-02-investing-projects-design.md](superpowers/specs/2026-12-02-investing-projects-design.md).

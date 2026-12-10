@@ -91,6 +91,7 @@ describe.skipIf(!hasDb)('database migrations', { timeout: 30_000 }, () => {
     await synced.query(`ALTER TABLE "${SYNCED}"."subscriptions" DROP COLUMN "pastDueSince"`);
     await synced.query(`ALTER TABLE "${SYNCED}"."subscriptions" DROP COLUMN "trialReminderSentAt"`);
     await synced.query(`DROP TABLE "${SYNCED}"."account_balance_snapshots"`);
+    await synced.query(`ALTER TABLE "${SYNCED}"."plaid_items" DROP COLUMN "newAccountsAvailable"`);
     await synced.query(`INSERT INTO "${SYNCED}"."users" ("email", "name") VALUES ('owner@cofre.dev', 'Owner')`);
     await synced.destroy();
 

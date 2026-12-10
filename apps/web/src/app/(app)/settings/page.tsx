@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import PlaidLauncher from '@/components/PlaidLauncher';
+import { addAccountsNotice } from '@/lib/plaid/addAccounts';
 import { Stagger, StaggerItem } from '@/components/motion/stagger';
 import { StretchTabs } from '@/components/ui/StretchTabs';
 import { SectionIcon, SettingsList, SettingsSubNav } from '@/components/settings/SettingsNav';
@@ -51,6 +52,8 @@ interface BankAccount {
   plaidStatus?: string | null;
   /** Investment accounts only: null (never tried) | 'synced' | 'not_consented' | 'pending' | 'unsupported'. */
   investmentsStatus?: string | null;
+  /** Plaid reported an account at this bank that the connection does not carry yet. */
+  plaidNewAccounts?: boolean;
   last4?: string | null;
   txCount?: number;
 }
@@ -170,8 +173,10 @@ function SettingsPageInner() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [linkToken, setLinkToken] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const [linkMode, setLinkMode] = useState<'connect' | 'reconnect' | 'investments'>('connect');
+  const [linkMode, setLinkMode] = useState<'connect' | 'reconnect' | 'investments' | 'add-accounts'>('connect');
   const [reconnectItemId, setReconnectItemId] = useState<string | null>(null);
+  /* The bank "Add accounts" was opened for — named in the notice once Link returns. */
+  const addAccountsBank = useRef('');
   const [mergeReview, setMergeReview] = useState<PreviewExchangeResult | null>(null);
   const [error, setError] = useState('');
   const [upgradeNotice, setUpgradeNotice] = useState('');
@@ -204,6 +209,11 @@ function SettingsPageInner() {
     if (pendingError) {
       setError(pendingError);
       sessionStorage.removeItem('plaidPendingError');
+    }
+    const pendingNotice = sessionStorage.getItem('plaidPendingNotice');
+    if (pendingNotice) {
+      setResyncNotice(pendingNotice);
+      sessionStorage.removeItem('plaidPendingNotice');
     }
     const pendingMerge = sessionStorage.getItem('plaidPendingMergeReview');
     if (pendingMerge) {
@@ -303,10 +313,43 @@ function SettingsPageInner() {
     }
   };
 
+  /* Plaid update mode with account selection: the bank's account list opens again so
+     the user can tick an account opened after the bank was connected (a new card).
+     Plaid does not add later-opened accounts to a connection by itself. */
+  const openAddAccounts = async (account: BankAccount) => {
+    if (!account.plaidItemId) return;
+    setConnecting(true);
+    setLinkMode('add-accounts');
+    setReconnectItemId(account.plaidItemId);
+    addAccountsBank.current = account.bankName;
+    setError('');
+    try {
+      const res = await fetch(`${API}/plaid/add-accounts-token/${account.plaidItemId}`, { method: 'POST', credentials: 'include' });
+      if (!res.ok) throw new Error();
+      const { link_token } = await res.json();
+      sessionStorage.setItem('plaidLinkToken', link_token);
+      sessionStorage.setItem('plaidLinkMode', 'add-accounts');
+      sessionStorage.setItem('plaidReconnectItemId', account.plaidItemId);
+      sessionStorage.setItem('plaidReconnectBank', account.bankName);
+      setLinkToken(link_token);
+    } catch {
+      setError('Could not open your bank to add accounts.');
+      setConnecting(false);
+    }
+  };
+
   const onPlaidSuccess = useCallback(async (publicToken: string, metadata: any) => {
     setConnecting(true);
     try {
-      if (linkMode === 'investments' && reconnectItemId) {
+      if (linkMode === 'add-accounts' && reconnectItemId) {
+        const completeRes = await fetch(`${API}/plaid/add-accounts/${reconnectItemId}/complete`, { method: 'POST', credentials: 'include' });
+        if (!completeRes.ok) throw new Error();
+        const body = await completeRes.json().catch(() => ({ added: [] }));
+        const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+        const data = await res.json();
+        setAccounts(Array.isArray(data) ? data : []);
+        setResyncNotice(addAccountsNotice(Array.isArray(body?.added) ? body.added : [], addAccountsBank.current || 'the bank'));
+      } else if (linkMode === 'investments' && reconnectItemId) {
         const completeRes = await fetch(`${API}/plaid/investments/${reconnectItemId}/complete`, { method: 'POST', credentials: 'include' });
         const body = completeRes.ok ? await completeRes.json().catch(() => null) : null;
         const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
@@ -367,13 +410,18 @@ function SettingsPageInner() {
       if (err instanceof InstitutionLimitError) {
         setError(err.message);
       } else {
-        setError(linkMode === 'reconnect' ? 'Reconnected, but refresh failed. Try syncing manually.' : 'Bank connected but account import failed. Try syncing manually.');
+        setError(
+          linkMode === 'reconnect' ? 'Reconnected, but refresh failed. Try syncing manually.'
+          : linkMode === 'add-accounts' ? 'The bank was updated, but the new account could not be added. Sync the bank to try again.'
+          : 'Bank connected but account import failed. Try syncing manually.',
+        );
       }
     } finally {
       setLinkToken(null); setConnecting(false); setReconnectItemId(null);
       sessionStorage.removeItem('plaidLinkToken');
       sessionStorage.removeItem('plaidLinkMode');
       sessionStorage.removeItem('plaidReconnectItemId');
+      sessionStorage.removeItem('plaidReconnectBank');
     }
   }, [linkMode, reconnectItemId]);
 
@@ -382,6 +430,7 @@ function SettingsPageInner() {
     sessionStorage.removeItem('plaidLinkToken');
     sessionStorage.removeItem('plaidLinkMode');
     sessionStorage.removeItem('plaidReconnectItemId');
+    sessionStorage.removeItem('plaidReconnectBank');
   }, []);
 
   async function handleGmailDisconnect() {
@@ -511,7 +560,9 @@ function SettingsPageInner() {
       const connected = list.filter((a) => a.provider === 'plaid');
       const broken = connected.find((a) => a.plaidStatus === 'error') ?? null;
       const syncable = connected.filter((a) => a.plaidItemId && a.plaidStatus !== 'error');
-      return { bankName, list, first, color, connected, broken, syncable };
+      /* Plaid's "new accounts available" webhook flagged this bank's connection. */
+      const newAccounts = !broken && syncable.some((a) => a.plaidNewAccounts);
+      return { bankName, list, first, color, connected, broken, syncable, newAccounts };
     });
   }, [accounts]);
 
@@ -952,9 +1003,9 @@ function SettingsPageInner() {
                 {/* ── Phones: one card per bank — header (logo, name, status, sync), then a slim
                     row per account that expands on tap to show its actions. ── */}
                 <div className="sm:hidden flex flex-col gap-3">
-                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable }) => {
+                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable, newAccounts }) => {
                     const syncingGroup = list.some((a) => a.id === syncingId);
-                    const statusColor = broken ? 'var(--color-rose)' : connected.length ? 'var(--color-green)' : 'var(--color-text-muted)';
+                    const statusColor = broken ? 'var(--color-rose)' : newAccounts ? 'var(--color-amber)' : connected.length ? 'var(--color-green)' : 'var(--color-text-muted)';
                     return (
                       <div key={bankName} className="rounded-2xl overflow-hidden"
                         style={{ background: 'var(--color-elevated)', border: `1px solid ${color}28`, borderLeft: `3px solid ${color}` }}>
@@ -964,7 +1015,7 @@ function SettingsPageInner() {
                             <p className="font-bold text-sm truncate" style={{ color: 'var(--color-text-primary)' }}>{bankName}</p>
                             <p className="text-fine font-semibold flex items-center gap-1.5" style={{ color: statusColor }}>
                               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'currentColor' }} />
-                              {list.length} account{list.length === 1 ? '' : 's'} · {broken ? 'Needs reconnect' : connected.length ? 'Synced' : 'Manual'}
+                              {list.length} account{list.length === 1 ? '' : 's'} · {broken ? 'Needs reconnect' : newAccounts ? 'New account at this bank' : connected.length ? 'Synced' : 'Manual'}
                             </p>
                           </div>
                           {broken ? (
@@ -990,6 +1041,17 @@ function SettingsPageInner() {
                               className="w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-40"
                               style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
                               <HistoryIcon />
+                            </button>
+                          )}
+                          {!broken && syncable.length > 0 && (
+                            <button disabled={connecting} aria-label={`Add accounts from ${bankName}`} data-testid="bank-add-accounts"
+                              title={newAccounts ? 'Your bank has a new account — add it to Cofre' : 'Add an account opened after this bank was connected'}
+                              onClick={() => openAddAccounts(syncable[0])}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-40 transition-colors hover:bg-[var(--color-elevated)]"
+                              style={newAccounts
+                                ? { color: 'var(--color-amber)', border: '1px solid color-mix(in srgb, var(--color-amber) 45%, transparent)', background: 'color-mix(in srgb, var(--color-amber) 12%, transparent)' }
+                                : { color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
+                              <PlusIcon />
                             </button>
                           )}
                         </div>
@@ -1063,12 +1125,13 @@ function SettingsPageInner() {
                     header (logo, name, status, net, bank-level sync / reconnect), then
                     a ledger row per account with its actions. ── */}
                 <div className="hidden sm:grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 items-start">
-                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable }) => {
+                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable, newAccounts }) => {
                     const syncingGroup = list.some((a) => a.id === syncingId);
                     const allUsd = list.every((a) => a.currency === 'USD');
                     const groupNet = list.reduce((sum, a) => sum + (isLiability(a.accountType) ? -Number(a.balance) : Number(a.balance)), 0);
                     const status = broken
                       ? { label: 'Needs reconnect', color: 'var(--color-rose)' }
+                      : newAccounts ? { label: 'New account at this bank', color: 'var(--color-amber)' }
                       : connected.length ? { label: 'Synced', color: 'var(--color-green)' } : { label: 'Manual', color: 'var(--color-text-muted)' };
                     return (
                       <section key={bankName} aria-label={bankName} className="flex flex-col overflow-hidden"
@@ -1112,6 +1175,17 @@ function SettingsPageInner() {
                               className="w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-40 transition-colors hover:bg-[var(--color-elevated)]"
                               style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
                               <HistoryIcon />
+                            </button>
+                          )}
+                          {!broken && syncable.length > 0 && (
+                            <button disabled={connecting} aria-label={`Add accounts from ${bankName}`} data-testid="bank-add-accounts"
+                              title={newAccounts ? 'Your bank has a new account — add it to Cofre' : 'Add an account opened after this bank was connected'}
+                              onClick={() => openAddAccounts(syncable[0])}
+                              className="w-8 h-8 rounded-lg flex items-center justify-center disabled:opacity-40 transition-colors hover:bg-[var(--color-elevated)]"
+                              style={newAccounts
+                                ? { color: 'var(--color-amber)', border: '1px solid color-mix(in srgb, var(--color-amber) 45%, transparent)', background: 'color-mix(in srgb, var(--color-amber) 12%, transparent)' }
+                                : { color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
+                              <PlusIcon />
                             </button>
                           )}
                         </div>
@@ -1405,6 +1479,14 @@ function InvestmentsHint({ account, connecting, onEnable, compact = false }: { a
   if (status === 'pending') return <p className={`${size} mt-0.5`} style={{ color: 'var(--color-text-muted)' }}>Plaid is preparing trades and dividends; they arrive with the next sync.</p>;
   if (status === 'unsupported') return <p className={`${size} mt-0.5`} style={{ color: 'var(--color-text-muted)' }}>This bank does not share investment activity; the balance still syncs.</p>;
   return null;
+}
+
+function PlusIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
 }
 
 function HistoryIcon() {

@@ -62,6 +62,17 @@ export class PlaidController {
     return this.service.completeReconnect(itemId, req.user.id);
   }
 
+  @Post('add-accounts-token/:itemId')
+  async createAddAccountsLinkToken(@Param('itemId') itemId: string, @Request() req: any) {
+    const linkToken = await this.service.createAddAccountsLinkToken(req.user.id, itemId);
+    return { link_token: linkToken };
+  }
+
+  @Post('add-accounts/:itemId/complete')
+  completeAddAccounts(@Param('itemId') itemId: string, @Request() req: any) {
+    return this.service.completeAddAccounts(itemId, req.user.id);
+  }
+
   @Post('liabilities-token/:itemId')
   async createLiabilitiesLinkToken(@Param('itemId') itemId: string, @Request() req: any) {
     const linkToken = await this.service.createLiabilitiesLinkToken(req.user.id, itemId);

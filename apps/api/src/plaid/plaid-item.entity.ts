@@ -56,6 +56,12 @@ export class PlaidItem {
   @Column({ type: 'date', nullable: true })
   investmentsSyncedThrough: string | null;
 
+  /* Set by Plaid's ITEM / NEW_ACCOUNTS_AVAILABLE webhook: the bank has an account this
+     connection does not carry yet (a card opened after linking). Cleared when the user
+     runs "Add accounts" (completeAddAccounts). */
+  @Column({ default: false })
+  newAccountsAvailable: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 

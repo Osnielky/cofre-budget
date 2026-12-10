@@ -297,19 +297,7 @@ export class PlaidService {
         continue;
       }
 
-      const account = this.accountRepo.create({
-        userId,
-        bankName: item.institutionName,
-        accountName: pa.name,
-        accountType: mapPlaidSubtype(pa.subtype ?? ''),
-        balance: pa.balances.current ?? 0,
-        currency: (pa.balances.iso_currency_code ?? 'USD').toUpperCase(),
-        provider: 'plaid',
-        plaidItemId: item.id,
-        plaidAccountId: pa.account_id,
-        last4: last4FromMask(pa.mask),
-      });
-      accounts.push(await this.accountRepo.save(account));
+      accounts.push(await this.accountRepo.save(this.accountFromPlaid(userId, item, pa)));
     }
     await this.balances?.record(accounts);
 
@@ -331,22 +319,92 @@ export class PlaidService {
     const accessToken = decryptToken(item.accessToken, this.encKey);
     await this.runSync(item, accessToken);
 
-    /* Refresh balances */
+    await this.refreshBalances(item, accessToken, { adopt: true });
+    await this.syncLiabilities(item, accessToken);
+    await this.syncInvestments(item, accessToken);
+    this.holdingsCache.delete(item.id);
+  }
+
+  /* Balances of every account Plaid lists on the item. With `adopt`, an account the
+     item does not carry yet (a card opened after linking that the bank added on its
+     own, or one the user just ticked in update mode) gets a row — unless the item has
+     no accounts at all, which means it is still in the exchange's review dialog where
+     the user is deciding merges. Returns the rows it created. */
+  private async refreshBalances(item: PlaidItem, accessToken: string, opts: { adopt: boolean }): Promise<BankAccount[]> {
     const balanceRes = await timed('plaid', 'accountsBalanceGet', () => this.client.accountsBalanceGet({ access_token: accessToken }));
+    const known = await this.accountRepo.find({ where: { plaidItemId: item.id } });
+    const byPlaidId = new Map(known.map((a) => [a.plaidAccountId, a]));
+    const adopt = opts.adopt && known.length > 0;
     const refreshed: BankAccount[] = [];
+    const added: BankAccount[] = [];
     for (const pa of balanceRes.data.accounts) {
-      const account = await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
+      const account = byPlaidId.get(pa.account_id) ?? await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
       if (account) {
         account.balance = pa.balances.current ?? account.balance;
         // Accounts connected before masks were stored get their last 4 digits here.
         if (!account.last4 && pa.mask) account.last4 = pa.mask.slice(-4);
         refreshed.push(await this.accountRepo.save(account));
+      } else if (adopt) {
+        const created = await this.accountRepo.save(this.accountFromPlaid(item.userId, item, pa));
+        added.push(created);
+        refreshed.push(created);
+        this.logger.log(`Adopted a new ${created.accountType} account on item ${item.id}`);
       }
     }
     await this.balances?.record(refreshed);
+    return added;
+  }
+
+  private accountFromPlaid(userId: string, item: PlaidItem, pa: { account_id: string; name: string; mask?: string | null; subtype?: string | null; balances: { current?: number | null; iso_currency_code?: string | null } }): BankAccount {
+    return this.accountRepo.create({
+      userId,
+      bankName: item.institutionName,
+      accountName: pa.name,
+      accountType: mapPlaidSubtype(pa.subtype ?? ''),
+      balance: pa.balances.current ?? 0,
+      currency: (pa.balances.iso_currency_code ?? 'USD').toUpperCase(),
+      provider: 'plaid',
+      plaidItemId: item.id,
+      plaidAccountId: pa.account_id,
+      last4: last4FromMask(pa.mask),
+    });
+  }
+
+  /* Plaid's ITEM / NEW_ACCOUNTS_AVAILABLE webhook: the bank has an account this
+     connection does not carry. Settings shows "Add accounts" on the bank until it runs. */
+  async markNewAccountsAvailable(externalItemId: string): Promise<void> {
+    const item = await this.itemRepo.findOneBy({ itemId: externalItemId });
+    if (!item) return;
+    item.newAccountsAvailable = true;
+    await this.itemRepo.save(item);
+  }
+
+  /* Update mode with account selection: Plaid shows the bank's account list again so
+     the user can tick the new one. Plaid never adds a later-opened account to an Item
+     on its own at most banks — this is the documented way to add it. */
+  createAddAccountsLinkToken(userId: string, plaidItemId: string): Promise<string> {
+    return this.updateModeLinkToken(userId, plaidItemId, { update: { account_selection_enabled: true } }, 'add-accounts');
+  }
+
+  /* Called after add-accounts Link succeeds: creates a row for every account Plaid
+     now lists that the item did not have, then syncs so its transactions and card
+     details arrive. Returns the rows it created (none when the user ticked nothing). */
+  async completeAddAccounts(plaidItemId: string, userId: string): Promise<{ added: BankAccount[] }> {
+    const item = await this.itemRepo
+      .createQueryBuilder('item')
+      .addSelect('item.accessToken')
+      .where('item.id = :plaidItemId AND item.userId = :userId', { plaidItemId, userId })
+      .getOne();
+    if (!item) throw new NotFoundException('Bank connection not found');
+    const accessToken = decryptToken(item.accessToken, this.encKey);
+    const added = await this.refreshBalances(item, accessToken, { adopt: true });
+    item.newAccountsAvailable = false; // runSync saves this object; a stale true must not come back
+    await this.itemRepo.update(item.id, { newAccountsAvailable: false });
+    await this.runSync(item, accessToken);
     await this.syncLiabilities(item, accessToken);
     await this.syncInvestments(item, accessToken);
     this.holdingsCache.delete(item.id);
+    return { added };
   }
 
   /** Re-download everything Plaid still holds for the item (its full history window,
@@ -869,7 +927,7 @@ export class PlaidService {
   private async updateModeLinkToken(
     userId: string,
     plaidItemId: string,
-    extra: { additional_consented_products?: Products[] },
+    extra: { additional_consented_products?: Products[]; update?: { account_selection_enabled: boolean } },
     purpose: string,
   ): Promise<string> {
     const item = await this.itemRepo
