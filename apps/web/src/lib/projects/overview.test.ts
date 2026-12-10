@@ -39,6 +39,15 @@ describe('headlineFigures', () => {
     ]);
     expect(headlineFigures(project({ costBasis: 6500 }))[2]).toEqual({ label: 'Held since', value: '—', tone: 'flat' });
   });
+  it('a terminated asset shows its final net, income and when it closed — nothing was sold', () => {
+    // The owner's auction-cars project: closed without a sale; the result is what it earned minus what it cost.
+    const p = project({ status: 'terminated', costBasis: 4116.02, expenses: 4116.02, income: 4600, purchaseDate: '2026-03-05', saleDate: '2026-12-10' });
+    expect(headlineFigures(p).map((f) => [f.label, f.value, f.tone])).toEqual([
+      ['Net', '+$484', 'up'], ['Income', '+$4,600', 'up'], ['Closed', 'Dec 2026', 'flat'],
+    ]);
+    expect(headlineFigures(project({ status: 'terminated', costBasis: 500, expenses: 500 }))[2]).toEqual({ label: 'Closed', value: '—', tone: 'flat' });
+  });
+
   it('a sold asset shows the gain, the sale price and ROI', () => {
     expect(headlineFigures(project({ status: 'sold', salePrice: 3100, netGain: -400, roi: -11.4 })).map((f) => [f.label, f.value, f.tone])).toEqual([
       ['Net gain', '-$400', 'down'], ['Sold for', '$3,100', 'flat'], ['ROI', '-11%', 'down'],

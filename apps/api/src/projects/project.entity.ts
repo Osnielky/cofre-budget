@@ -38,9 +38,10 @@ export class Project {
   /* active | sold | terminated.
 
      Held assets (vehicle/property/other) close as 'sold' and realise a gain
-     against cost basis. Ongoing operations (business/service/trading) close as
-     'terminated' and have no sale price, only a lifetime P&L. See closure.ts —
-     the transition is validated on update.
+     against cost basis, or as 'terminated' when given up without a sale.
+     Ongoing operations (business/service/trading/investing) close only as
+     'terminated': no sale price, only a lifetime P&L. See closure.ts — the
+     transition is validated on update.
 
      A terminated project reuses `saleDate` below as the date it closed and
      leaves `salePrice` null. That is safe because every net-gain calculation

@@ -476,9 +476,9 @@ export class ProjectsService {
     if (project.userId !== userId) throw new ForbiddenException();
 
     if (dto.status !== undefined) {
-      // A service isn't "sold" and a car isn't "terminated". The UI already
-      // offers only the right verb, but the rule has to hold here too or it
-      // only exists in one client.
+      // A service isn't "sold" (an operation has nothing to sell); anything can
+      // be terminated. The UI already offers only the right verbs, but the rule
+      // has to hold here too or it only exists in one client.
       const type = dto.type ?? project.type;
       if (!isValidClosure(type, dto.status)) {
         throw new BadRequestException(

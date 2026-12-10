@@ -61,10 +61,14 @@ describe('ProjectsService.update — closure rules', () => {
       .rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('refuses to terminate a vehicle', async () => {
-    const p = await makeProject('vehicle');
-    await expect(service.update(p.id, USER_ID, { status: 'terminated' }))
-      .rejects.toBeInstanceOf(BadRequestException);
+  it('lets a vehicle be terminated — an asset given up without a sale keeps no sale price and realises no gain', async () => {
+    // A car-flipping project that simply stops, or a car scrapped / written off:
+    // closed, nothing sold, the lifetime income − expenses is the whole story.
+    const p = await makeProject('vehicle', { purchasePrice: 2830 });
+    const out = await service.update(p.id, USER_ID, { status: 'terminated', saleDate: '2026-09-01' });
+    expect(out.status).toBe('terminated');
+    expect(out.salePrice).toBeNull();
+    expect(out.netGain).toBeNull();
   });
 
   it('refuses a status that is not one of the three', async () => {

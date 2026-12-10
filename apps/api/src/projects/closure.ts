@@ -24,9 +24,17 @@ export function closedStatusFor(type: string): Exclude<ProjectStatus, 'active'> 
   return TERMINABLE_TYPES.includes(type) ? 'terminated' : 'sold';
 }
 
-/** Whether `status` is a legal destination for a project of this type. */
+/**
+ * Whether `status` is a legal destination for a project of this type.
+ *
+ * Any project can be terminated (2026-12-10): an asset given up without a sale
+ * — a car scrapped or written off, a flipping operation that simply stops —
+ * closes with no sale price and realises no gain, only its lifetime income −
+ * expenses. Selling stays for held assets: an operation has nothing to sell.
+ */
 export function isValidClosure(type: string, status: string): boolean {
   if (!STATUSES.includes(status as ProjectStatus)) return false;
   if (status === 'active') return true;            // anything can be reactivated
-  return status === closedStatusFor(type);
+  if (status === 'terminated') return true;
+  return closedStatusFor(type) === 'sold';
 }

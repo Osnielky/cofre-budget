@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   closureKind, closureActionLabel, closedStatusFor, isClosed, statusLabel,
-  isValidClosure, selectableProjects, SELLABLE_TYPES, TERMINABLE_TYPES,
+  isValidClosure, selectableProjects, canSell, SELLABLE_TYPES, TERMINABLE_TYPES,
 } from './closure';
 
 describe('closureKind', () => {
@@ -44,10 +44,22 @@ describe('isValidClosure', () => {
     expect(isValidClosure('business', 'terminated')).toBe(true);
   });
 
-  it('rejects selling an operation or terminating an asset', () => {
-    // A consulting business is not "sold" here, and a car is not "terminated".
+  it('rejects selling an operation — a consulting business is not "sold" here', () => {
     expect(isValidClosure('service', 'sold')).toBe(false);
-    expect(isValidClosure('vehicle', 'terminated')).toBe(false);
+    expect(isValidClosure('trading', 'sold')).toBe(false);
+  });
+
+  it('lets any project be terminated — an asset given up without a sale closes with no sale price', () => {
+    expect(isValidClosure('vehicle', 'terminated')).toBe(true);
+    expect(isValidClosure('property', 'terminated')).toBe(true);
+    expect(isValidClosure('other', 'terminated')).toBe(true);
+  });
+
+  it('canSell is true only for held assets', () => {
+    expect(canSell('vehicle')).toBe(true);
+    expect(canSell('other')).toBe(true);
+    expect(canSell('service')).toBe(false);
+    expect(canSell('investing')).toBe(false);
   });
 
   it('always allows returning to active — any project can be reactivated', () => {

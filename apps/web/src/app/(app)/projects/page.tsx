@@ -2,7 +2,7 @@
 
 import PageHeader, { HeaderAction } from '@/components/PageHeader';
 import { useState, useEffect, useRef } from 'react';
-import { closureKind, closureActionLabel, isClosed, statusLabel } from '@/lib/projects/closure';
+import { canSell, closureActionLabel, isClosed, statusLabel } from '@/lib/projects/closure';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -410,7 +410,8 @@ export default function ProjectsPage() {
     } finally { setSaving(false); }
   }
 
-  /* Close an ongoing operation. No sale price — a business that ends has a
+  /* Close a project without a sale: an operation that ends, or an asset given
+     up (scrapped, written off, a flipping run that stops). No sale price — a
      lifetime P&L, not a gain against cost basis. saleDate carries the close
      date; see the status comment on the Project entity. */
   async function handleTerminate(e: React.FormEvent) {
@@ -721,18 +722,20 @@ export default function ProjectsPage() {
                     </div>
                     {/* Actions: their own row on phones so the title keeps its width */}
                     <div className="flex items-center gap-1.5 shrink-0 basis-full sm:basis-auto justify-end">
-                      {!closed && closureKind(sel.type) === 'sale' && (
+                      {/* A held asset is sold (primary) or given up (Terminate, neutral);
+                          an operation can only end. */}
+                      {!closed && canSell(sel.type) && (
                         <button onClick={() => { setShowSell(sel); setSellForm({ salePrice: '', saleDate: new Date().toISOString().slice(0, 10) }); }}
                           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl hover:brightness-110"
                           style={{ background: 'rgba(79,191,127,0.18)', color: '#4FBF7F', border: '1px solid rgba(79,191,127,0.38)' }}>
                           {closureActionLabel(sel.type)}
                         </button>
                       )}
-                      {!closed && closureKind(sel.type) === 'termination' && (
-                        <button onClick={() => { setShowTerminate(sel); setTerminateDate(new Date().toISOString().slice(0, 10)); }}
+                      {!closed && (
+                        <button data-testid="project-terminate" onClick={() => { setShowTerminate(sel); setTerminateDate(new Date().toISOString().slice(0, 10)); }}
                           className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl hover:brightness-110"
                           style={{ background: 'color-mix(in srgb, var(--color-text-muted) 18%, transparent)', color: 'var(--color-text-secondary)', border: '1px solid color-mix(in srgb, var(--color-text-muted) 38%, transparent)' }}>
-                          {closureActionLabel(sel.type)}
+                          Terminate
                         </button>
                       )}
                       {closed && (
@@ -1539,8 +1542,9 @@ export default function ProjectsPage() {
                 <div className="flex-1 min-w-0">
                   <p className="font-bold text-base truncate">Terminate {showTerminate.name}?</p>
                   <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                    It stops appearing when you categorize transactions. Everything already
-                    linked to it stays exactly as it is.
+                    {canSell(showTerminate.type)
+                      ? 'Closes it without a sale: no sale price, no gain against cost — the result stays what it earned and cost. To record a sale, use Mark Sold instead.'
+                      : 'It stops appearing when you categorize transactions. Everything already linked to it stays exactly as it is.'}
                   </p>
                 </div>
               </div>

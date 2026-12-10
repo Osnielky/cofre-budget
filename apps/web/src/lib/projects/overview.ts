@@ -9,6 +9,8 @@ export interface OverviewProject {
   purchasePrice: number;
   purchaseDate?: string | null;
   salePrice: number | null;
+  /** The sale date, or the close date of a terminated project (see the Project entity). */
+  saleDate?: string | null;
   expenses: number;
   income: number;
   costBasis: number;
@@ -121,6 +123,16 @@ export function headlineFigures(p: OverviewProject, trading?: TradingHeadline | 
       { label: 'Net gain', value: money(p.netGain, true), tone: tone(p.netGain) },
       { label: 'Sold for', value: money(Number(p.salePrice) || 0), tone: 'flat' },
       { label: 'ROI', value: p.roi == null ? '—' : `${p.roi >= 0 ? '+' : ''}${Math.round(p.roi)}%`, tone: p.roi == null ? 'flat' : tone(p.roi) },
+    ];
+  }
+  /* Given up without a sale (scrapped, written off, a flipping run that stopped): the result is
+     final — what it earned minus every cost — and the card says when it closed. */
+  if (p.status === 'terminated') {
+    const net = projectNet(p);
+    return [
+      { label: 'Net', value: money(net, true), tone: tone(net) },
+      { label: 'Income', value: p.income > 0 ? money(p.income, true) : '—', tone: p.income > 0 ? 'up' : 'flat' },
+      { label: 'Closed', value: p.saleDate ? heldSince(p.saleDate) : '—', tone: 'flat' },
     ];
   }
   /* Held and not sold: the result is unknown until the sale, so show how long it has been held
