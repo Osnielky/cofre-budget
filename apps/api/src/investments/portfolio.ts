@@ -137,15 +137,57 @@ export interface PortfolioInput {
   liveBalance?: number | null;
 }
 
+/** One symbol's result inside the period: its closed trades, the dividends / interest
+    it paid and the fees filed under it. `total = realized + income − fees`. Unlike the
+    engine's whole-history `bySymbol`, this follows the period picker. */
+export interface PortfolioSymbol {
+  symbol: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  realized: number;
+  income: number;
+  fees: number;
+  total: number;
+}
+
 export interface PortfolioFigures {
   period: PeriodFigures;
   series: SeriesPoint[];
   byMonth: PortfolioMonth[];
   /** The trades closed inside the period, newest first (labelled with `account` when combined). */
   trades: ClosedTrade[];
+  /** Results by symbol inside the period, best total first. */
+  symbols: PortfolioSymbol[];
 }
 
-export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[]; trades: ClosedTrade[] } {
+const sortSymbols = (list: Iterable<PortfolioSymbol>): PortfolioSymbol[] =>
+  [...list].map((x) => ({ ...x, realized: cents(x.realized), income: cents(x.income), fees: cents(x.fees), total: cents(x.realized + x.income - x.fees) }))
+    .sort((a, b) => b.total - a.total || a.symbol.localeCompare(b.symbol));
+
+/** Closed trades plus the symbol-tagged income and fee rows of the period, by symbol. */
+function symbolsInPeriod(trades: ClosedTrade[], rows: PortfolioInput['rows'], from: string, to: string): PortfolioSymbol[] {
+  const map = new Map<string, PortfolioSymbol>();
+  const at = (symbol: string) => {
+    let s = map.get(symbol);
+    if (!s) { s = { symbol, trades: 0, wins: 0, losses: 0, realized: 0, income: 0, fees: 0, total: 0 }; map.set(symbol, s); }
+    return s;
+  };
+  for (const t of trades) {
+    const s = at(t.symbol);
+    s.trades += 1; s.realized += t.pnl;
+    if (t.pnl > 0) s.wins += 1; else if (t.pnl < 0) s.losses += 1;
+  }
+  for (const r of rows) {
+    if (!r.symbol || r.date < from || r.date > to) continue;
+    const kind = classifyActivity(r);
+    if (kind === 'income') at(r.symbol).income += Number(r.amount) || 0;
+    else if (kind === 'fee') at(r.symbol).fees += Math.abs(Number(r.amount) || 0);
+  }
+  return sortSymbols(map.values());
+}
+
+export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[]; trades: ClosedTrade[]; symbols: PortfolioSymbol[] } {
   const history = sorted(input.snapshots);
   const firstKnownDate = history[0]?.date ?? null;
   const open = input.from == null;
@@ -186,6 +228,7 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
     realized += m.realized; income += m.income; fees += m.fees;
   }
 
+  const trades = input.performance.closedTrades.filter((t) => t.date >= from && t.date <= to).reverse();
   const netDeposits = contributions - withdrawals;
   const gain = startValue == null || endValue == null ? null : endValue - startValue - netDeposits;
   const unrealized = gain == null ? null : gain - realized - income + fees;
@@ -198,7 +241,8 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
     unknownBasisProceeds: input.performance.unknownBasisProceeds,
     byMonth: [...months.values()].map((m) => ({ ...m, in: cents(m.in), out: cents(m.out), income: cents(m.income), realized: cents(m.realized), fees: cents(m.fees) })),
     series: valueSeries(history, input.from, to),
-    trades: input.performance.closedTrades.filter((t) => t.date >= from && t.date <= to).reverse(),
+    trades,
+    symbols: symbolsInPeriod(trades, input.rows, from, to),
   };
 }
 
@@ -236,5 +280,11 @@ export function combinePortfolios(parts: (PortfolioFigures & { label?: string })
   }
   const trades = parts.flatMap((p) => p.trades.map((t) => (p.label ? { ...t, account: p.label } : t)))
     .sort((a, b) => b.date.localeCompare(a.date));
-  return { period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)), trades };
+  const symbolMap = new Map<string, PortfolioSymbol>();
+  for (const p of parts) for (const s of p.symbols) {
+    const b = symbolMap.get(s.symbol) ?? { symbol: s.symbol, trades: 0, wins: 0, losses: 0, realized: 0, income: 0, fees: 0, total: 0 };
+    b.trades += s.trades; b.wins += s.wins; b.losses += s.losses; b.realized += s.realized; b.income += s.income; b.fees += s.fees;
+    symbolMap.set(s.symbol, b);
+  }
+  return { period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)), trades, symbols: sortSymbols(symbolMap.values()) };
 }

@@ -7,7 +7,7 @@ import { Project } from '../projects/project.entity';
 import { ProjectAccount, type TradingAccountMeta } from '../projects/project-account.entity';
 import { ActivityRow, computePerformance, mergePerformance, PerformanceSummary } from './performance';
 import { brokerCashByMonth, cashSummary, tradingOverview, type CashRow, type CashSummary, type MonthFlow, type TradingOverview } from './trading-cash';
-import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioPeriod, type SeriesPoint } from './portfolio';
+import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioPeriod, type PortfolioSymbol, type SeriesPoint } from './portfolio';
 import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
 import { PlaidService } from '../plaid/plaid.service';
 import { combineHoldings, composeAccountHoldings, type AccountHoldingsResult, type HoldingsReason } from './holdings';
@@ -62,7 +62,10 @@ export interface AccountPortfolio {
   trades: ClosedTrade[];
   holdings: OpenPosition[];
   unknownBasisSymbols: string[];
+  /** Whole-history figures per symbol (the engine's). */
   bySymbol: SymbolSummary[];
+  /** Results by symbol inside the period, best first — follows the period picker. */
+  symbols: PortfolioSymbol[];
 }
 export interface ProjectPortfolio {
   project: { id: string; name: string };
@@ -152,9 +155,9 @@ export class InvestmentsService {
     const snapshots = (await this.balances?.history([account.id]) ?? []).map((s) => ({ date: s.date, balance: Number(s.balance) }));
     const today = this.today();
     const { from, to } = periodRange(period, today);
-    const { byMonth, series, trades, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
+    const { byMonth, series, trades, symbols, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
     return {
-      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth, trades,
+      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth, trades, symbols,
       holdings: performance.openPositions, unknownBasisSymbols: performance.unknownBasisSymbols, bySymbol: performance.bySymbol,
     };
   }

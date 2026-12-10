@@ -80,6 +80,8 @@ export interface AccountPortfolio {
   series: SeriesPoint[];
   byMonth: PortfolioMonth[];
   trades: ClosedTrade[];
+  /** Results by symbol inside the period, best first. */
+  symbols: PortfolioSymbol[];
   holdings: Holding[];
   unknownBasisSymbols: string[];
 }
@@ -88,7 +90,36 @@ export interface ProjectPortfolio {
   /** As queried: a preset id or `YYYY-MM`. */
   period: string;
   accounts: AccountPortfolio[];
-  combined: { period: PeriodFigures; series: SeriesPoint[]; byMonth: PortfolioMonth[]; trades: ClosedTrade[] };
+  combined: { period: PeriodFigures; series: SeriesPoint[]; byMonth: PortfolioMonth[]; trades: ClosedTrade[]; symbols: PortfolioSymbol[] };
+}
+
+/* ── Results by symbol (the period's closed trades + dividends / fees per ticker) ── */
+export interface PortfolioSymbol {
+  symbol: string; trades: number; wins: number; losses: number;
+  realized: number; income: number; fees: number;
+  /** realized + income − fees */
+  total: number;
+}
+export interface SymbolTotals {
+  count: number; winners: number; losers: number; trades: number;
+  realized: number; income: number; fees: number; total: number;
+  best: PortfolioSymbol | null; worst: PortfolioSymbol | null;
+}
+const r2 = (n: number) => Math.round(n * 100) / 100 + 0;
+/** The table's summary: every column added up, how many symbols made or lost money, the best and worst. */
+export function symbolTotals(symbols: PortfolioSymbol[]): SymbolTotals {
+  const t: SymbolTotals = { count: symbols.length, winners: 0, losers: 0, trades: 0, realized: 0, income: 0, fees: 0, total: 0, best: null, worst: null };
+  for (const s of symbols) {
+    t.trades += s.trades; t.realized += s.realized; t.income += s.income; t.fees += s.fees; t.total += s.total;
+    if (s.total > 0) { t.winners += 1; if (!t.best || s.total > t.best.total) t.best = s; }
+    else if (s.total < 0) { t.losers += 1; if (!t.worst || s.total < t.worst.total) t.worst = s; }
+  }
+  return { ...t, realized: r2(t.realized), income: r2(t.income), fees: r2(t.fees), total: r2(t.total) };
+}
+/** Wins over the trades that made or lost money (a break-even trade decides nothing); null without any. */
+export function symbolWinRate(s: PortfolioSymbol): number | null {
+  const decided = s.wins + s.losses;
+  return decided === 0 ? null : Math.round((s.wins / decided) * 100);
 }
 
 export const PERIOD_TABS: readonly { id: PortfolioPeriod; label: string }[] = [

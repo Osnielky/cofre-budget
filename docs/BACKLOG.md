@@ -289,6 +289,12 @@ View / Undo. Left open:
 
 ## Investing projects follow-ups (2026-12-02)
 
+- **By symbol panel (2026-12-10) follow-ups:** the trading view's "By symbol" list is
+  still whole-history — give it the same period-aware `symbols` figure (needs a period
+  on the trading read); a symbol's unrealized move inside the period (needs priced
+  holdings at both ends — only possible once the balance history is per position);
+  a tap on a symbol row filtering the Closed trades panel to that ticker.
+
 Spec: [docs/superpowers/specs/2026-12-02-investing-projects-design.md](superpowers/specs/2026-12-02-investing-projects-design.md).
 Shipped: the `investing` project type, `GET /investments/portfolio`, per-account
 balance history (`account_balance_snapshots`), the account move endpoint and the

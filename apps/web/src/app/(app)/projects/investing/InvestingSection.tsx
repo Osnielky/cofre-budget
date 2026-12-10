@@ -11,7 +11,7 @@ import { makeChartTheme } from '@/components/dashboard/chartTheme';
 import { useNarrowScreen } from '@/hooks/useNarrowScreen';
 import PeriodPicker from '@/components/PeriodPicker';
 import { monthKey } from '@/lib/period';
-import { PERIOD_TABS, filterTrades, headlineLines, periodCaption, portfolioPeriodParam, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, type AccountPortfolio, type ClosedTrade, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint, type TradeFilter } from '@/lib/projects/investing';
+import { PERIOD_TABS, filterTrades, headlineLines, periodCaption, portfolioPeriodParam, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, type AccountPortfolio, type ClosedTrade, type PortfolioSymbol, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint, type TradeFilter } from '@/lib/projects/investing';
 import { accountStatusLine, ago, allocationSlices, kpiTiles, money, refreshableItems, signedPct, type AccountHoldings, type HoldingRow, type HoldingsResult, type KpiTile, type ProjectHoldings } from '@/lib/projects/holdings';
 import { panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
@@ -164,6 +164,8 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
       <Positions result={result} withAccount={!hview && several} />
 
       <ClosedTrades trades={view ? view.trades : data.combined.trades} withAccount={!view && several} />
+
+      <BySymbol symbols={view ? view.symbols : data.combined.symbols} />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <FlowsByMonth months={byMonth} />
@@ -490,6 +492,89 @@ function Positions({ result, withAccount }: { result: HoldingsResult | null; wit
               ? `Prices and values come from the broker${rows.some((h) => h.costSource === 'cofre') ? '; * cost from Cofre\'s trade history where the broker reports none' : ''}.${t?.unknownCost ? ` ${t.unknownCost} position${t.unknownCost === 1 ? ' has' : 's have'} no cost on record (bought before Cofre's history), so its P&L is left out of the total.` : ''}`
               : 'Current prices are not available for this account, so holdings show what you paid; the account value above comes from the balance.'}
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Results by symbol in the period: what each ticker made or lost — its closed
+      trades, the dividends / interest it paid and the fees filed under it — with a
+      summary line and a totals row. Follows the period picker, unlike the trading
+      view's whole-history list. ── */
+const SYMBOLS_SHOWN = 15;
+function BySymbol({ symbols }: { symbols: PortfolioSymbol[] }) {
+  const [all, setAll] = useState(false);
+  const totals = symbolTotals(symbols);
+  const rows = all ? symbols : symbols.slice(0, SYMBOLS_SHOWN);
+  const th = 'py-1.5 pr-3 font-semibold';
+  const num = (n: number, signed = true) => <span className="font-semibold" style={{ color: TONE[toneOf(n)] }}>{money(n, signed)}</span>;
+  return (
+    <div className="p-3 sm:p-4" style={panel} data-testid="investing-symbols">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>By symbol</p>
+        {totals.count > 0 && (
+          <p className="text-fine tabular-nums" style={{ color: 'var(--color-text-muted)' }} data-testid="investing-symbols-summary">
+            {totals.count} symbol{totals.count === 1 ? '' : 's'} · <span style={{ color: 'var(--color-green)' }}>{totals.winners} up</span> · <span style={{ color: 'var(--color-rose)' }}>{totals.losers} down</span>
+            {totals.best && <> · best {totals.best.symbol} <span style={{ color: 'var(--color-green)' }}>{money(totals.best.total, true)}</span></>}
+            {totals.worst && <> · worst {totals.worst.symbol} <span style={{ color: 'var(--color-rose)' }}>{money(totals.worst.total, true)}</span></>}
+          </p>
+        )}
+      </div>
+      {symbols.length === 0 ? (
+        <p className="text-xs px-3 py-5 text-center" style={{ color: 'var(--color-text-muted)' }}>Nothing was closed or paid out in this period. Open positions show under Positions.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            <thead>
+              <tr className="text-left text-fine uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
+                <th className={th}>Symbol</th>
+                <th className={`${th} text-right`}>Trades</th>
+                <th className={`${th} text-right hidden sm:table-cell`}>Win rate</th>
+                <th className={`${th} text-right hidden sm:table-cell`}>Realized</th>
+                <th className={`${th} text-right hidden md:table-cell`}>Dividends</th>
+                <th className={`${th} text-right hidden md:table-cell`}>Fees</th>
+                <th className={`${th} text-right`}>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => {
+                const rate = symbolWinRate(s);
+                return (
+                  <tr key={s.symbol} style={{ borderTop: '1px solid var(--color-border)' }} data-testid="investing-symbol-row">
+                    <td className="py-2 pr-3">
+                      <span className="font-bold" style={{ color: 'var(--color-text-primary)' }}>{s.symbol}</span>
+                      <span className="block sm:hidden text-fine" style={{ color: 'var(--color-text-muted)' }}>
+                        {s.trades > 0 ? `${s.wins}W · ${s.losses}L` : 'no trades'}{s.income !== 0 && ` · ${money(s.income)} paid`}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{s.trades}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden sm:table-cell">{rate == null ? '—' : `${rate}%`}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden sm:table-cell">{s.trades === 0 ? '—' : num(s.realized)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden md:table-cell">{s.income === 0 ? '—' : money(s.income)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums hidden md:table-cell">{s.fees === 0 ? '—' : money(s.fees)}</td>
+                    <td className="py-2 text-right tabular-nums">{num(s.total)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="font-semibold" style={{ borderTop: '2px solid var(--color-border)', color: 'var(--color-text-primary)' }} data-testid="investing-symbols-total">
+                <td className="py-2 pr-3">Total</td>
+                <td className="py-2 pr-3 text-right tabular-nums">{totals.trades}</td>
+                <td className="py-2 pr-3 text-right hidden sm:table-cell" />
+                <td className="py-2 pr-3 text-right tabular-nums hidden sm:table-cell">{num(totals.realized)}</td>
+                <td className="py-2 pr-3 text-right tabular-nums hidden md:table-cell">{money(totals.income)}</td>
+                <td className="py-2 pr-3 text-right tabular-nums hidden md:table-cell">{money(totals.fees)}</td>
+                <td className="py-2 text-right tabular-nums">{num(totals.total)}</td>
+              </tr>
+            </tfoot>
+          </table>
+          {symbols.length > SYMBOLS_SHOWN && !all && (
+            <button type="button" onClick={() => setAll(true)} className="mt-2 text-fine font-semibold px-3 py-1.5 rounded-lg" style={{ color: 'var(--color-primary)', background: 'color-mix(in srgb, var(--color-primary) 12%, transparent)' }}>
+              Show all {symbols.length} symbols
+            </button>
+          )}
         </div>
       )}
     </div>

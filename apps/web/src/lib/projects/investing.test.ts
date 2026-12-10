@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERIOD_TABS, filterTrades, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, type ClosedTrade, type PeriodFigures } from './investing';
+import { PERIOD_TABS, filterTrades, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, type ClosedTrade, type PeriodFigures, type PortfolioSymbol } from './investing';
 
 const base: PeriodFigures = {
   from: '2026-01-01', to: '2026-11-18', startValue: 30000, firstKnownDate: '2025-06-01', endValue: 37800,
@@ -107,5 +107,29 @@ describe('closed trades', () => {
   });
   it('tradeFilterTabs carries the counts', () => {
     expect(tradeFilterTabs(trades).map((t) => [t.id, t.count])).toEqual([['all', 4], ['wins', 2], ['losses', 1]]);
+  });
+});
+
+describe('results by symbol', () => {
+  const symbols: PortfolioSymbol[] = [
+    { symbol: 'SOXL', trades: 2, wins: 1, losses: 1, realized: 46, income: 0, fees: 1.25, total: 44.75 },
+    { symbol: 'SCHD', trades: 0, wins: 0, losses: 0, realized: 0, income: 3.5, fees: 0, total: 3.5 },
+    { symbol: 'AAPL', trades: 1, wins: 0, losses: 0, realized: 0, income: 0, fees: 0, total: 0 },
+    { symbol: 'TQQQ', trades: 1, wins: 0, losses: 1, realized: -10, income: 0, fees: 0, total: -10 },
+  ];
+  it('symbolTotals sums the table and counts the symbols that made or lost money', () => {
+    expect(symbolTotals(symbols)).toEqual({
+      count: 4, winners: 2, losers: 1, trades: 4,
+      realized: 36, income: 3.5, fees: 1.25, total: 38.25,
+      best: symbols[0], worst: symbols[3],
+    });
+  });
+  it('symbolTotals of nothing has no best or worst', () => {
+    expect(symbolTotals([])).toEqual({ count: 0, winners: 0, losers: 0, trades: 0, realized: 0, income: 0, fees: 0, total: 0, best: null, worst: null });
+  });
+  it('symbolWinRate is wins over decided trades, null without any', () => {
+    expect(symbolWinRate(symbols[0])).toBe(50);
+    expect(symbolWinRate(symbols[2])).toBeNull();
+    expect(symbolWinRate(symbols[3])).toBe(0);
   });
 });
