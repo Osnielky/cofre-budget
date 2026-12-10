@@ -5,8 +5,10 @@
    lot; a buy past the short position opens a long one. A trade's fees are split pro
    rata between what it opens (into the lot's cost per unit) and what it closes (off
    the realized result). Security transfers (Plaid type `transfer`: transfers in and
-   out, splits, mergers, spin-offs) move lots at the reported price and never
-   realize anything. Everything is rounded to cents only at the end. */
+   out, mergers, spin-offs) move lots at the reported price and never realize
+   anything. A split (subtype `split`) re-bases the lots: the quantity scales, the
+   total cost carries over, nothing is realized. Everything is rounded to cents only
+   at the end. */
 
 export interface ActivityRow {
   date: string;
@@ -24,18 +26,30 @@ export interface ActivityRow {
   name: string;
 }
 
-export type ActivityKind = 'trade' | 'security_transfer' | 'contribution' | 'withdrawal' | 'income' | 'fee' | 'other';
+export type ActivityKind = 'trade' | 'security_transfer' | 'split' | 'cash_in_lieu' | 'contribution' | 'withdrawal' | 'income' | 'fee' | 'other';
 
 const TRADE_TYPES = new Set(['buy', 'sell']);
 
+/** Plaid files a cash movement under its currency ("CUR:USD"); that is not a security. */
+const isSecuritySymbol = (symbol: string | null | undefined) => !!symbol && !symbol.toUpperCase().startsWith('CUR:');
+
 /** What a row means to the account, from Plaid's type and subtype. */
-export function classifyActivity(row: Pick<ActivityRow, 'type' | 'subtype' | 'quantity' | 'symbol'>): ActivityKind {
+export function classifyActivity(row: Pick<ActivityRow, 'type' | 'subtype' | 'quantity' | 'symbol'> & { amount?: number }): ActivityKind {
   const type = (row.type ?? '').toLowerCase();
   const sub = (row.subtype ?? '').toLowerCase();
   if (TRADE_TYPES.has(type)) return 'trade';
-  if (type === 'transfer') return row.quantity && row.symbol ? 'security_transfer' : (sub.includes('withdraw') ? 'withdrawal' : 'contribution');
+  if (type === 'transfer') {
+    if (row.quantity && isSecuritySymbol(row.symbol)) return sub.includes('split') ? 'split' : 'security_transfer';
+    if (sub.includes('withdraw')) return 'withdrawal';
+    if (/deposit|contribution/.test(sub)) return 'contribution';
+    /* "transfer" says nothing about the direction (Schwab's MoneyLink both ways): the sign does. */
+    return (row.amount ?? 0) < 0 ? 'withdrawal' : 'contribution';
+  }
   if (type === 'fee') return 'fee';
   if (type === 'cash') {
+    /* A "deposit" that names a security is the cash paid for a fractional share after a
+       split (cash in lieu): proceeds of a disposal, never money the owner added. */
+    if (/deposit/.test(sub) && isSecuritySymbol(row.symbol)) return 'cash_in_lieu';
     if (/deposit|contribution/.test(sub)) return 'contribution';
     if (/withdraw|distribution/.test(sub)) return 'withdrawal';
     if (/dividend|interest|capital gain|gain/.test(sub)) return 'income';
@@ -147,8 +161,54 @@ export interface PerformanceSummary {
   unknownBasisSymbols: string[];
 }
 
-/** 0 for buys and everything else, 1 for sells — the same-day tie-break. */
-const sideRank = (r: ActivityRow) => (Number(r.quantity) || 0) < 0 ? 1 : 0;
+/** 0 for buys and everything else, 1 for sells, 2 for a split's legs — the same-day tie-break.
+    Plaid dates the split on its effective day together with that day's pre-split trades
+    (Schwab's "REVERSE SPLIT EFF" purchases), so the split applies after them. */
+const sideRank = (r: ActivityRow) => classifyActivity(r) === 'split' ? 2 : (Number(r.quantity) || 0) < 0 ? 1 : 0;
+const EPS = 1e-9;
+
+/** Scale a book's lots by `ratio`: the quantity grows by it, the cost per unit shrinks
+    by it, so the total cost is unchanged and every lot keeps its date. */
+function scaleLots(book: Lot[], ratio: number) {
+  for (const lot of book) { lot.qty *= ratio; lot.cost /= ratio; }
+}
+
+/** The legs of one day's splits, paired into events: a leg out (−old shares) and a
+    leg in (+new shares) of the same security — the old leg is sometimes filed under
+    the CUSIP's name instead of the ticker, so legs pair by symbol first and then by
+    being the only two left. A lone leg scales the position it finds. A split with no
+    lots in the history does nothing: it never creates a lot at no cost. */
+function applySplits(legs: ActivityRow[], lots: Map<string, Lot[]>, names: Map<string, string | null>) {
+  const outs = legs.filter((l) => (Number(l.quantity) || 0) < 0);
+  const ins = legs.filter((l) => (Number(l.quantity) || 0) > 0);
+  const pairs: Array<[ActivityRow, ActivityRow]> = [];
+  for (const out of [...outs]) {
+    const i = ins.findIndex((l) => l.symbol === out.symbol);
+    if (i < 0) continue;
+    pairs.push([out, ins[i]]);
+    ins.splice(i, 1); outs.splice(outs.indexOf(out), 1);
+  }
+  if (outs.length === 1 && ins.length === 1) { pairs.push([outs[0], ins[0]]); outs.length = 0; ins.length = 0; }
+
+  for (const [out, inn] of pairs) {
+    const outSym = out.symbol!, inSym = inn.symbol!;
+    const book = (lots.get(outSym)?.length ? lots.get(outSym) : lots.get(inSym)) ?? [];
+    if (book.length === 0) continue;
+    scaleLots(book, Math.abs(Number(inn.quantity)) / Math.abs(Number(out.quantity)));
+    if (outSym !== inSym && lots.get(outSym) === book) {
+      lots.delete(outSym);
+      lots.set(inSym, [...book, ...(lots.get(inSym) ?? [])]);
+    }
+    if (!names.has(inSym)) names.set(inSym, inn.securityName ?? null);
+  }
+  for (const leg of [...outs, ...ins]) {
+    const book = lots.get(leg.symbol!) ?? [];
+    const held = book.reduce((s, l) => s + l.qty, 0);
+    const after = held + Number(leg.quantity);
+    if (held <= EPS || after <= EPS) continue;
+    scaleLots(book, after / held);
+  }
+}
 const cents = (n: number) => Math.round(n * 100) / 100 + 0; // + 0 turns -0 into 0
 const sign = (n: number) => (n < 0 ? -1 : 1);
 /** Plaid marks a short sale in the subtype ("sell short"); a plain "sell" never opens a short. */
@@ -181,9 +241,19 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
     return s;
   };
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     const kind = classifyActivity(row);
     const amt = Number(row.amount) || 0;
+    if (kind === 'split') {
+      /* The day's split legs sit together at the end of the day (sideRank). */
+      let j = i;
+      while (j < rows.length && rows[j].date === row.date && classifyActivity(rows[j]) === 'split') j += 1;
+      applySplits(rows.slice(i, j), lots, names);
+      i = j - 1;
+      continue;
+    }
+    if (kind === 'cash_in_lieu') { realizedPnl += amt; month(row.date).realized += amt; continue; }
     if (kind === 'contribution' || kind === 'withdrawal') {
       if (kind === 'contribution') contributions += Math.abs(amt); else withdrawals += Math.abs(amt);
       cashFlows.push({ date: row.date, kind, amount: cents(Math.abs(amt)), name: row.name });
@@ -221,8 +291,9 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
       closedProceeds += price * take;
       lot.qty -= sign(lot.qty) * take;
       remaining -= sign(remaining) * take;
-      if (Math.abs(lot.qty) < 1e-9) book.shift();
+      if (Math.abs(lot.qty) < EPS) book.shift();
     }
+    if (Math.abs(remaining) < EPS) remaining = 0; // scaled lots can leave floating dust
     const openFraction = Math.abs(remaining) / Math.abs(qty);
     if (remaining < 0 && kind === 'trade' && !isShortSale(row)) {
       /* A plain sell past the long position: the shares were bought before the history
@@ -265,7 +336,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
   const openPositions: OpenPosition[] = [];
   for (const [symbol, book] of lots) {
     const qty = book.reduce((s, l) => s + l.qty, 0);
-    if (Math.abs(qty) < 1e-9) continue;
+    if (Math.abs(qty) < EPS) continue;
     const cost = book.reduce((s, l) => s + l.cost * l.qty, 0);
     openPositions.push({
       symbol, name: names.get(symbol) ?? null, side: qty > 0 ? 'long' : 'short',

@@ -27,6 +27,21 @@ describe('classifyActivity', () => {
     expect(classifyActivity({ type: 'transfer', subtype: 'transfer', quantity: null, symbol: null })).toBe('contribution');
     expect(classifyActivity({ type: null, subtype: null, quantity: null, symbol: null })).toBe('other');
   });
+
+  it('a transfer with no direction in its subtype takes it from the sign of the amount', () => {
+    expect(classifyActivity({ type: 'transfer', subtype: 'transfer', quantity: null, symbol: null, amount: 500 })).toBe('contribution');
+    expect(classifyActivity({ type: 'transfer', subtype: 'transfer', quantity: null, symbol: null, amount: -900 })).toBe('withdrawal');
+    // Plaid tags a cash transfer with the currency as its "security"; that is still cash.
+    expect(classifyActivity({ type: 'transfer', subtype: 'transfer', quantity: null, symbol: 'CUR:USD', amount: -900 })).toBe('withdrawal');
+    expect(classifyActivity({ type: 'transfer', subtype: 'withdrawal', quantity: null, symbol: null, amount: 900 })).toBe('withdrawal');
+  });
+
+  it('a split is its own kind, and a cash deposit that names a security is cash in lieu', () => {
+    expect(classifyActivity({ type: 'transfer', subtype: 'split', quantity: 32, symbol: 'SOXS' })).toBe('split');
+    expect(classifyActivity({ type: 'transfer', subtype: 'split', quantity: -657, symbol: 'Direxion Semiconductor Bear 3X E' })).toBe('split');
+    expect(classifyActivity({ type: 'cash', subtype: 'deposit', quantity: null, symbol: 'SOXS', amount: 35.39 })).toBe('cash_in_lieu');
+    expect(classifyActivity({ type: 'cash', subtype: 'deposit', quantity: null, symbol: 'CUR:USD', amount: 500 })).toBe('contribution');
+  });
 });
 
 describe('computePerformance', () => {
@@ -153,6 +168,81 @@ describe('computePerformance', () => {
     expect(p.realizedPnl).toBe(200);
     expect(p.trades.total).toBe(1);
     expect(p.openPositions).toEqual([]);
+  });
+
+  describe('splits', () => {
+    const split = (date: string, symbol: string, qty: number) =>
+      row({ date, type: 'transfer', subtype: 'split', symbol, quantity: qty, price: null, amount: 0, securityName: `${symbol} ETF` });
+
+    it('a reverse split carries the cost onto the new shares, even when the old leg is filed under the CUSIP name', () => {
+      const p = computePerformance([
+        buy('2026-03-01', 'SOXS', 600, 2),
+        // Plaid lists the split legs before the day's trades; the split still applies after them.
+        split('2026-03-05', 'SOXS', 32),
+        split('2026-03-05', 'Direxion Semiconductor Bear 3X E', -657),
+        buy('2026-03-05', 'SOXS', 57, 1.9),
+        // the fractional share, paid out as cash the next day
+        row({ date: '2026-03-06', type: 'cash', subtype: 'deposit', symbol: 'SOXS', amount: 35.39, price: 1 }),
+        sell('2026-03-06', 'SOXS', 32, 42),
+      ]);
+      // cost 1200 + 108.30 = 1308.30 now sits on 32 shares; 32 × 42 = 1344
+      expect(p.realizedPnl).toBe(35.7 + 35.39);
+      expect(p.contributions).toBe(0);
+      expect(p.unknownBasisProceeds).toBe(0);
+      expect(p.unknownBasisSymbols).toEqual([]);
+      expect(p.openPositions).toEqual([]);
+      expect(p.trades.closed).toBe(1);
+      expect(p.closedTrades[0]).toMatchObject({ symbol: 'SOXS', quantity: 32, opened: '2026-03-01', entry: 40.88, exit: 42, pnl: 35.7 });
+      expect(p.byMonth).toEqual([{ month: '2026-03', realized: 71.09, income: 0, fees: 0, closedTrades: 1 }]);
+    });
+
+    it('a reverse split whose legs share the symbol scales every lot and keeps its date', () => {
+      const p = computePerformance([
+        buy('2026-07-01', 'SOXS', 200, 4),
+        buy('2026-07-10', 'SOXS', 90, 4.5),
+        split('2026-07-15', 'SOXS', 29),
+        split('2026-07-15', 'SOXS', -290),
+      ]);
+      expect(p.openPositions).toEqual([
+        { symbol: 'SOXS', name: 'SOXS Inc', side: 'long', quantity: 29, avgCost: 41.55, costBasis: 1205, since: '2026-07-01' },
+      ]);
+      const q = computePerformance([
+        buy('2026-07-01', 'SOXS', 200, 4), buy('2026-07-10', 'SOXS', 90, 4.5),
+        split('2026-07-15', 'SOXS', 29), split('2026-07-15', 'SOXS', -290),
+        sell('2026-07-16', 'SOXS', 29, 42.58, 0.04),
+      ]);
+      expect(q.realizedPnl).toBe(29.78);
+      expect(q.openPositions).toEqual([]);
+      expect(q.unknownBasisSymbols).toEqual([]);
+    });
+
+    it('a forward split sent as one leg adds the shares at no extra cost', () => {
+      const p = computePerformance([buy('2026-06-01', 'NVDA', 10, 1000), split('2026-06-10', 'NVDA', 90), sell('2026-06-20', 'NVDA', 50, 120)]);
+      expect(p.realizedPnl).toBe(1000);
+      expect(p.openPositions).toEqual([
+        { symbol: 'NVDA', name: 'NVDA Inc', side: 'long', quantity: 50, avgCost: 100, costBasis: 5000, since: '2026-06-01' },
+      ]);
+    });
+
+    it('a split with no lots in the history creates nothing, so a later sell is sold with unknown cost', () => {
+      const p = computePerformance([
+        split('2026-03-05', 'SOXS', 32), split('2026-03-05', 'Direxion Semiconductor Bear 3X E', -657),
+        sell('2026-03-06', 'SOXS', 32, 42),
+      ]);
+      expect(p.realizedPnl).toBe(0);
+      expect(p.unknownBasisProceeds).toBe(1344);
+      expect(p.unknownBasisSymbols).toEqual(['SOXS']);
+      expect(p.openPositions).toEqual([]);
+    });
+  });
+
+  it('a transfer out with a directionless subtype is a withdrawal, not money added', () => {
+    const p = computePerformance([
+      row({ date: '2026-10-01', type: 'transfer', subtype: 'transfer', symbol: 'CUR:USD', amount: 11500, name: 'in' }),
+      row({ date: '2026-10-26', type: 'transfer', subtype: 'transfer', symbol: 'CUR:USD', amount: -900, name: 'out' }),
+    ]);
+    expect(p).toMatchObject({ contributions: 11500, withdrawals: 900, netContributed: 10600 });
+    expect(p.cashFlows[0]).toMatchObject({ date: '2026-10-26', kind: 'withdrawal', amount: 900 });
   });
 
   it('derives the price from the cash amount when Plaid sends none', () => {

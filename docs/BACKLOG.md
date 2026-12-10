@@ -261,12 +261,17 @@ Shipped: the `investing` project type, `GET /investments/portfolio`, per-account
 balance history (`account_balance_snapshots`), the account move endpoint and the
 engine fix for sells with no purchase in the history.
 
-- **Stock splits.** A reverse split with no Plaid `transfer` row (the owner's SOXS,
-  Dec 2025 → Nov 2026) leaves the lots at the old share count and price, so the
-  position and realized P&L for that symbol are wrong until the lots are re-based.
-  Options: read Plaid's `transfer` / `adjustment` subtypes when the institution
-  sends them, or a manual "record a split" action on the holding (ratio + date)
-  that rewrites the lots. The balance-based headline is unaffected.
+- ~~**Stock splits.**~~ Shipped 2026-12-10: Plaid does send a split as a pair of
+  `transfer` / `split` legs (the old leg sometimes under the CUSIP's name); the
+  engine pairs them and re-bases the lots, counts cash in lieu as realized and reads
+  a directionless transfer's sign. Left: a split on a **manual / CSV** account has no
+  legs at all — a "record a split" action on the holding (ratio + date) would cover it.
+  **Settlement dating:** Plaid dates trades T+1, so a Cofre month is the broker's
+  month shifted by a day; a trade-date view would need a source Plaid does not offer.
+- **Fractional-share cost after a split.** The cash-in-lieu row is counted as
+  realized while the fraction's cost stays in the surviving lots (≈ $35 once per
+  split on the owner's account). Trimming it would mean pairing the next day's
+  cash-in-lieu row with the split's fractional remainder.
 - **Symbol tagging for rows with no symbol** (manual / CSV investment rows): let the
   user set symbol, quantity and price on a row so the engine can read it.
 - ~~**Plaid Holdings** for live prices → unrealized P&L per holding~~ — shipped
