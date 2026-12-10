@@ -3,6 +3,7 @@ import { User } from '../users/user.entity';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { PlaidItem } from '../plaid/plaid-item.entity';
 import { Transaction } from '../transactions/transaction.entity';
+import { CsvImport } from '../transactions/csv-import.entity';
 import { RecurringRule } from '../transactions/recurring-rule.entity';
 import { Category } from '../categories/category.entity';
 import { Budget } from '../budgets/budget.entity';
@@ -28,4 +29,4 @@ import { TransactionTombstone } from '../transactions/transaction-tombstone.enti
 import { AccountBalanceSnapshot } from '../bank-accounts/account-balance-snapshot.entity';
 
 export const ENTITIES = [User, BankAccount, PlaidItem, Transaction, RecurringRule, Category, Budget, Project, ProjectCategory, ProjectAccount, Debt, DebtPayment, ConnectedApp, Receipt, CategorizationRule, AiConversation, AiMessage, AiPendingAction, Subscription, NetWorthSnapshot, CreditCardDetail, CardProfile, PageView, SupportTicket, SupportScreenshot,
-  TransactionTombstone, AccountBalanceSnapshot];
+  TransactionTombstone, AccountBalanceSnapshot, CsvImport];

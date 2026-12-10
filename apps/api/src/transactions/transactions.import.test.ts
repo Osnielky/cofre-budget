@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DataSource } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Transaction } from './transaction.entity';
+import { CsvImport } from './csv-import.entity';
 import { Category } from '../categories/category.entity';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { Project } from '../projects/project.entity';
@@ -15,7 +16,7 @@ let USER_ID = '';
 async function makeDataSource() {
   const ds = new DataSource({
     type: 'better-sqlite3', database: ':memory:', dropSchema: true,
-    entities: [User, Transaction, Category, BankAccount, Project, ProjectCategory, CategorizationRule],
+    entities: [User, Transaction, CsvImport, Category, BankAccount, Project, ProjectCategory, CategorizationRule],
     synchronize: true,
   });
   await ds.initialize();
@@ -31,6 +32,8 @@ function makeService(ds: DataSource) {
     ds.getRepository(Project),
     {} as any,
     rules as any,
+    ds.getRepository(Category),
+    ds.getRepository(CsvImport),
   );
 }
 

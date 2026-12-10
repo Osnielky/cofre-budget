@@ -1309,6 +1309,10 @@ function SettingsPageInner() {
           account={importAccount}
           onClose={() => setImportAccount(null)}
           onImported={() => setImportAccount(null)}
+          onUndone={() => {
+            // Undoing an import changes a card's owed balance — re-read the accounts.
+            fetch(`${API}/bank-accounts`, { credentials: 'include' }).then((r) => r.json()).then(setAccounts).catch(() => {});
+          }}
         />
       )}
 

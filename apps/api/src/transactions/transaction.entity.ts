@@ -24,6 +24,7 @@ import { CategorizationRule } from '../categorization-rules/categorization-rule.
 @Index(['projectId'])
 @Index(['recurringRuleId'])
 @Index(['parentId'])
+@Index(['importId'])
 export class Transaction {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -46,6 +47,12 @@ export class Transaction {
   /* 'plaid' | 'csv' | 'manual' */
   @Column({ default: 'plaid' })
   source: string;
+
+  /* The CSV import run that created this row (csv_imports.id); null for every other
+     source. A plain column, not a relation: every sqlite test that lists Transaction
+     would otherwise have to list CsvImport too, and nothing joins through it. */
+  @Column({ type: 'varchar', nullable: true })
+  importId: string | null;
 
   /* Positive = money in (income/refund), Negative = money out (expense) */
   @Column({ type: 'decimal', precision: 12, scale: 2 })

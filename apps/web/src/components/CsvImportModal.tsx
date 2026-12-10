@@ -5,6 +5,8 @@ import { isLiability } from '@/lib/accountTypes';
 import { parseCsv, detectCsvFingerprint, bankNamesMatch, extractFileLast4 } from '@/lib/csvImport';
 import type { CsvRow } from '@/lib/csvImport';
 import { isAcceptedImportFile, mergeFileRows, pickFinalBalance, dateRangeOf } from '@/lib/import/multiFile';
+import PastImports from '@/components/PastImports';
+import type { ImportRecord } from '@/lib/transactions/sourceFilter';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
@@ -16,12 +18,18 @@ interface BankAccount {
 interface ImportResult {
   imported: number; skipped: number; account: BankAccount;
   dateRange: { from: string; to: string } | null;
+  /** The import record every saved row was stamped with (null if the API did not return one). */
+  importId: string | null;
 }
 
 interface Props {
   account: BankAccount;
   onClose: () => void;
   onImported: (result: ImportResult) => void;
+  /** A past import of this account was undone — the caller reloads its list / balances. */
+  onUndone?: () => void;
+  /** "View" on a past import; default navigates to the ledger filtered to it. */
+  onViewImport?: (imp: ImportRecord) => void;
 }
 
 interface Warning { level: 'warn' | 'error'; message: string; }
@@ -59,7 +67,7 @@ function readFileText(file: File): Promise<string> {
 
 let nextId = 0;
 
-export default function CsvImportModal({ account, onClose, onImported }: Props) {
+export default function CsvImportModal({ account, onClose, onImported, onUndone, onViewImport }: Props) {
   const [files, setFiles]       = useState<FileEntry[]>([]);
   const [error, setError]       = useState('');
   const [importing, setImporting] = useState(false);
@@ -147,8 +155,12 @@ export default function CsvImportModal({ account, onClose, onImported }: Props) 
     try {
       // Chunked so a stack of statements shows real progress and keeps each
       // request small. finalBalance rides on the last chunk only.
+      // Every chunk lands on ONE import record: the first chunk names the file(s)
+      // and the API answers with the record id, later chunks continue it.
       const CHUNK = 200;
       let imported = 0, skipped = 0;
+      let importId: string | null = null;
+      const fileName = validFiles.map((f) => f.name).join(', ');
       setProgress({ done: 0, total: rows.length });
       for (let i = 0; i < rows.length; i += CHUNK) {
         const slice = rows.slice(i, i + CHUNK);
@@ -157,16 +169,20 @@ export default function CsvImportModal({ account, onClose, onImported }: Props) 
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ bankAccountId: account.id, rows: slice, finalBalance: isLast ? csvBalance : undefined }),
+          body: JSON.stringify({
+            bankAccountId: account.id, rows: slice, finalBalance: isLast ? csvBalance : undefined,
+            ...(importId ? { importId } : { fileName }),
+          }),
         });
         if (!res.ok) throw new Error('Import failed partway through. Re-import to finish — rows already saved are skipped.');
-        const data = await res.json();
+        const data: { imported?: number; skipped?: number; importId?: string } = await res.json();
         imported += data.imported ?? 0;
         skipped += data.skipped ?? 0;
+        if (typeof data.importId === 'string') importId = data.importId;
         setProgress({ done: Math.min(i + CHUNK, rows.length), total: rows.length });
       }
       setResult({ imported, skipped });
-      onImported({ imported, skipped, account, dateRange: dateRangeOf(rows) });
+      onImported({ imported, skipped, account, dateRange: dateRangeOf(rows), importId });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Import failed. Please try again.');
     } finally { setImporting(false); }
@@ -379,6 +395,9 @@ export default function CsvImportModal({ account, onClose, onImported }: Props) 
           )}
 
           {error && <p className="text-xs px-1" style={{ color: 'var(--color-card-orange)' }}>{error}</p>}
+
+          {/* Earlier imports of this account: find their rows in the ledger or undo one. */}
+          {!result && <PastImports accountId={account.id} onUndone={onUndone} onView={onViewImport} />}
         </div>
 
         {/* Import progress */}

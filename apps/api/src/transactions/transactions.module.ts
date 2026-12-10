@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Transaction } from './transaction.entity';
+import { CsvImport } from './csv-import.entity';
 import { RecurringRule } from './recurring-rule.entity';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { ProjectCategory } from '../projects/project-category.entity';
@@ -16,7 +17,7 @@ import { GmailModule } from '../gmail/gmail.module';
 import { CategorizationRulesModule } from '../categorization-rules/categorization-rules.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Transaction, RecurringRule, BankAccount, ProjectCategory, Project, Receipt, Category]), DebtsModule, GmailModule, CategorizationRulesModule],
+  imports: [TypeOrmModule.forFeature([Transaction, RecurringRule, BankAccount, ProjectCategory, Project, Receipt, Category, CsvImport]), DebtsModule, GmailModule, CategorizationRulesModule],
   providers: [TransactionsService, ReceiptFinderService, RecurringService],
   controllers: [TransactionsController],
   exports: [TransactionsService, ReceiptFinderService, RecurringService],

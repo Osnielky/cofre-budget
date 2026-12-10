@@ -265,21 +265,26 @@ export default function ImportReconcileModal({ accounts, onClose, onImported, on
         const CHUNK = 200;
         const sendsBalance = carriers.has(fi);
         let imported = 0, skipped = 0;
+        let importId: string | null = null; // one import record per file; later chunks continue it
         for (let i = 0; i < entry.rows.length; i += CHUNK) {
           const slice = entry.rows.slice(i, i + CHUNK);
           const isLast = i + CHUNK >= entry.rows.length;
           const imp = await fetch(`${API}/transactions/import`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-            body: JSON.stringify({ bankAccountId: account.id, rows: slice, finalBalance: isLast && sendsBalance ? entry.finalBalance : undefined }),
+            body: JSON.stringify({
+              bankAccountId: account.id, rows: slice, finalBalance: isLast && sendsBalance ? entry.finalBalance : undefined,
+              ...(importId ? { importId } : { fileName: entry.name }),
+            }),
           });
           if (!imp.ok) throw new Error('Import failed partway through. Re-import this file to finish.');
-          const data = await imp.json();
+          const data: { imported?: number; skipped?: number; importId?: string } = await imp.json();
           imported += data.imported ?? 0;
           skipped += data.skipped ?? 0;
+          if (typeof data.importId === 'string') importId = data.importId;
           done += slice.length;
           setProgress({ done, total });
         }
-        results.push({ fileName: entry.name, imported, skipped, account, dateRange });
+        results.push({ fileName: entry.name, imported, skipped, account, dateRange, importId });
       } catch (err: unknown) {
         done += entry.rows.length;
         setProgress({ done, total });

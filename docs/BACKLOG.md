@@ -254,6 +254,29 @@ count, stat and Ask Cofre's default list (`lib/transactions/trades.ts`).
   each once) before inserting. Until then the review dialog's merge is safe for
   checking / credit only; a brokerage with imported trades should be cleared first.
 
+## CSV import follow-ups (2026-12-10)
+
+Shipped: import records (`csv_imports`, `transactions.importId`), the Source filter,
+the one-import view (`?importId=`), Past imports under the import dialog with
+View / Undo. Left open:
+
+- **Undo does not restore an asset's balance.** An import that sent `finalBalance`
+  overwrote the account balance; undo recalculates only a liability's owed figure
+  (from its rows). For checking / savings the balance stays where the CSV put it —
+  store the pre-import balance on the record and restore it when nothing newer
+  touched the account.
+- **Imports before 2026-12-10 have no record** (`importId = null`): they show under
+  Source → CSV import but cannot be undone as a unit. No backfill is possible (no
+  per-run marker in the rows).
+- **One list across accounts** in Settings → Accounts & data (today the list is per
+  account, inside its import dialog), with the account in each row.
+- **Undo a Plaid resync / sync page** the same way: `transaction_tombstones` already
+  keeps removed rows; added rows have no per-sync marker yet.
+- **Re-import after undo** skips nothing (the duplicate check is per row and the rows
+  are gone), which is the intent — but a *partial* undo (some rows deleted by hand
+  first) then re-import brings those back. Acceptable; note it in the dialog if
+  anyone trips on it.
+
 ## Bank connections
 
 - **New accounts at a connected bank** — shipped 2026-12-10: sync adopts accounts Plaid

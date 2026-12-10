@@ -108,9 +108,19 @@ describe('summarizeImports', () => {
       files: 3, imported: 16, skipped: 3,
       accounts: [acc('x'), acc('y')],
       dateRange: { from: '2026-01-01', to: '2026-02-28' },
+      importIds: [],
     });
   });
+  it('collects the import record of every file that has one, once', () => {
+    const s = summarizeImports([
+      { fileName: 'a', imported: 1, skipped: 0, account: acc('x'), dateRange: null, importId: 'imp-1' },
+      { fileName: 'b', imported: 1, skipped: 0, account: acc('x'), dateRange: null, importId: 'imp-1' },
+      { fileName: 'c', imported: 0, skipped: 1, account: acc('y'), dateRange: null, importId: null },
+      { fileName: 'd', imported: 1, skipped: 0, account: acc('y'), dateRange: null, importId: 'imp-2' },
+    ]);
+    expect(s.importIds).toEqual(['imp-1', 'imp-2']);
+  });
   it('handles an empty batch', () => {
-    expect(summarizeImports([])).toEqual({ files: 0, imported: 0, skipped: 0, accounts: [], dateRange: null });
+    expect(summarizeImports([])).toEqual({ files: 0, imported: 0, skipped: 0, accounts: [], dateRange: null, importIds: [] });
   });
 });

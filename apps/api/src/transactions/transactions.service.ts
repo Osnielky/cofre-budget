@@ -2,6 +2,7 @@ import { Injectable, ForbiddenException, NotFoundException, BadRequestException 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, Repository } from 'typeorm';
 import { Transaction } from './transaction.entity';
+import { CsvImport } from './csv-import.entity';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { ProjectCategory } from '../projects/project-category.entity';
 import { Project } from '../projects/project.entity';
@@ -65,6 +66,7 @@ export class TransactionsService {
     private debtsService: DebtsService,
     private rulesService: CategorizationRulesService,
     @InjectRepository(Category) private categoryRepo: Repository<Category>,
+    @InjectRepository(CsvImport) private importRepo: Repository<CsvImport>,
   ) {}
 
   async getCategoryHints(userId: string): Promise<Record<string, { id: string; name: string; icon: string; color: string }>> {
@@ -242,9 +244,21 @@ export class TransactionsService {
     };
   }
 
-  async importCsv(userId: string, bankAccountId: string, rows: CsvRow[], finalBalance?: number): Promise<{ imported: number; skipped: number; balanceUpdated?: boolean }> {
+  /* `opts.importId` continues an import started by an earlier chunk (same record,
+     counts added, range widened); without it a new record is created for this run. */
+  async importCsv(
+    userId: string, bankAccountId: string, rows: CsvRow[], finalBalance?: number,
+    opts: { importId?: string; fileName?: string } = {},
+  ): Promise<{ imported: number; skipped: number; balanceUpdated?: boolean; importId: string }> {
     const account = await this.accountRepo.findOneBy({ id: bankAccountId });
     if (!account || account.userId !== userId) throw new ForbiddenException();
+
+    let record = opts.importId ? await this.importRepo.findOneBy({ id: opts.importId, userId, bankAccountId }) : null;
+    if (!record) {
+      record = await this.importRepo.save(this.importRepo.create({
+        userId, bankAccountId, fileName: opts.fileName?.slice(0, 255) ?? null, fromDate: null, toDate: null, imported: 0, skipped: 0,
+      }));
+    }
 
     let imported = 0;
     let skipped = 0;
@@ -269,22 +283,29 @@ export class TransactionsService {
       if (fieldMatch) { skipped++; continue; }
 
       const matchedRule = this.rulesService.matchRule(rules, { name: row.name });
+      const date = normalizeDate(row.date);
       await this.repo.save(
         this.repo.create({
           userId,
           bankAccountId,
           externalId: externalId ?? undefined,
           source: 'csv',
+          importId: record.id,
           amount: row.amount,
           name: row.name,
-          date: normalizeDate(row.date),
+          date,
           pending: false,
           categoryId: matchedRule?.categoryId ?? undefined,
           categorizedByRuleId: matchedRule?.id ?? undefined,
         }),
       );
       imported++;
+      if (!record.fromDate || date < record.fromDate) record.fromDate = date;
+      if (!record.toDate || date > record.toDate) record.toDate = date;
     }
+    record.imported += imported;
+    record.skipped += skipped;
+    await this.importRepo.save(record);
 
     let balanceUpdated = false;
 
@@ -310,7 +331,56 @@ export class TransactionsService {
       balanceUpdated = true;
     }
 
-    return { imported, skipped, balanceUpdated };
+    return { imported, skipped, balanceUpdated, importId: record.id };
+  }
+
+  /* The user's CSV imports, newest first, with how many of each one's rows are still
+     in the ledger (rows deleted by hand since are not). */
+  async listImports(userId: string, bankAccountId?: string): Promise<(CsvImport & { remaining: number })[]> {
+    const records = await this.importRepo.find({
+      where: bankAccountId ? { userId, bankAccountId } : { userId },
+      order: { createdAt: 'DESC' },
+    });
+    if (records.length === 0) return [];
+    const counts = await this.repo
+      .createQueryBuilder('t')
+      .select('t.importId', 'id')
+      .addSelect('COUNT(*)', 'c')
+      .where('t.userId = :userId', { userId })
+      .andWhere('t.importId IN (:...ids)', { ids: records.map((r) => r.id) })
+      .groupBy('t.importId')
+      .getRawMany<{ id: string; c: string }>();
+    const remaining = new Map(counts.map((r) => [r.id, Number(r.c)]));
+    return records.map((r) => ({ ...r, remaining: remaining.get(r.id) ?? 0 }));
+  }
+
+  /* Remove every row an import created (and anything hanging off them: split
+     children, debt payments, transfer links) and the record itself. */
+  async undoImport(userId: string, importId: string): Promise<{ removed: number }> {
+    const record = await this.importRepo.findOneBy({ id: importId, userId });
+    if (!record) throw new NotFoundException('Import not found');
+    const rows = await this.repo.find({ where: { importId, userId } });
+    for (const tx of rows) {
+      if (tx.isSplitParent) await this.repo.delete({ parentId: tx.id, userId });
+      await this.removeRow(tx, userId);
+    }
+    await this.importRepo.remove(record);
+    const account = await this.accountRepo.findOneBy({ id: record.bankAccountId });
+    if (account && rows.length > 0 && isLiabilityType(account.accountType)) {
+      await this.recalculateOwed(account);
+    }
+    return { removed: rows.length };
+  }
+
+  /* A liability's balance is what its rows say is owed: expenses negative, payments positive. */
+  private async recalculateOwed(account: BankAccount): Promise<void> {
+    const raw = await this.repo
+      .createQueryBuilder('tx')
+      .select('COALESCE(SUM(tx.amount), 0)', 'total')
+      .where('tx.bankAccountId = :bankAccountId', { bankAccountId: account.id })
+      .getRawOne<{ total: string }>();
+    account.balance = parseFloat((-parseFloat(raw?.total ?? '0')).toFixed(2));
+    await this.accountRepo.save(account);
   }
 
   async createManual(userId: string, dto: {
@@ -405,18 +475,18 @@ export class TransactionsService {
       );
     }
     if (tx.isSplitParent) throw new BadRequestException('Cannot delete a split transaction — unsplit it first');
+    await this.removeRow(tx, userId);
+  }
 
-    /* Remove the linked debt payment, if this tx was a debt repayment */
+  /* Delete one row and undo what it touched: its debt payment, the transfer-side
+     balance adjustment and the counterpart's back-link. */
+  private async removeRow(tx: Transaction, userId: string): Promise<void> {
     if (tx.debtId) {
       await this.debtsService.removePaymentByTransaction(tx.id);
     }
-
-    /* Reverse the transfer account balance adjustment */
     if (tx.transferAccountId) {
       await this.adjustTransferBalance(tx.transferAccountId, userId, Number(tx.amount), 'undo');
     }
-
-    /* Clear the counterpart's back-link */
     if (tx.counterpartTxId) {
       const counterpart = await this.repo.findOneBy({ id: tx.counterpartTxId, userId });
       if (counterpart) {
@@ -425,7 +495,6 @@ export class TransactionsService {
         await this.repo.save(counterpart);
       }
     }
-
     await this.repo.remove(tx);
   }
 

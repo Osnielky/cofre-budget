@@ -36,6 +36,7 @@ import { pickProjectSuggestion } from '@/lib/transactions/suggestions';
 import { groupTransactions, isGroupBy, DEFAULT_GROUP_BY, GROUP_BY_OPTIONS, type GroupBy, type GroupKind } from '@/lib/transactions/grouping';
 import Sheet from '@/components/motion/Sheet';
 import { splitTrades, summarizeTrades } from '@/lib/transactions/trades';
+import { SOURCE_FILTERS, isSourceFilter, matchesSource, importChipLabel, type SourceFilter, type ImportRecord } from '@/lib/transactions/sourceFilter';
 import { openPropAccount } from '@/lib/projects/trading';
 import { isClosed, closureKind, selectableProjects } from '@/lib/projects/closure';
 import LinkTransferModal from '@/components/LinkTransferModal';
@@ -119,6 +120,8 @@ interface Transaction {
   categorizedByRule: { id: string; matchValue: string } | null;
   /** Plaid's `[type, subtype]`; `buy` / `sell` marks a brokerage trade (lib/transactions/trades.ts). */
   plaidCategory?: string[] | null;
+  /** The CSV import run that created the row (lib/transactions/sourceFilter.ts). */
+  importId?: string | null;
 }
 interface DebtLite { id: string; borrowerName: string; remaining: number; status: 'open' | 'paid'; direction: 'lent' | 'owed' }
 
@@ -176,8 +179,25 @@ export default function TransactionsPage() {
   const [sortMode, setSortMode] = useState<'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc'>('date-desc');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  /* Where the rows came from (bank sync / CSV / by hand / recurring), and the
+     "one import" view: every row of a single CSV run, opened from the import
+     dialog's Past imports list, the toast after an import, or ?importId=. The
+     record itself (file name, range, count) is fetched when only the id is known. */
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [importFilter, setImportFilter] = useState<{ id: string; record: ImportRecord | null } | null>(null);
+  useEffect(() => {
+    if (!importFilter || importFilter.record) return;
+    const { id } = importFilter;
+    fetch(`${API}/transactions/imports`, { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: ImportRecord[]) => {
+        const record = list.find((r) => r.id === id) ?? null;
+        setImportFilter((cur) => (cur && cur.id === id ? { id, record } : cur));
+      })
+      .catch(() => { /* the chip falls back to the row count */ });
+  }, [importFilter]);
 
-  /* Deep links from Reports (and anywhere else): ?from&to&account&category&filter.
+  /* Deep links from Reports (and anywhere else): ?from&to&account&category&filter&source&importId.
      Read once on mount from the location rather than useSearchParams, which
      would need a Suspense boundary around this whole page. */
   useEffect(() => {
@@ -189,6 +209,8 @@ export default function TransactionsPage() {
     const account = p.get('account'); if (account) setAccountFilter(account);
     const category = p.get('category'); if (category) setCategoryFilter(category);
     if (p.get('filter') === 'uncategorized') setFilter('uncategorized');
+    const source = p.get('source'); if (source && isSourceFilter(source)) setSourceFilter(source);
+    const importId = p.get('importId'); if (importId) setImportFilter({ id: importId, record: null });
   }, []);
   const [categories, setCategories]     = useState<Category[]>([]);
   const [accounts, setAccounts]         = useState<BankAccount[]>([]);
@@ -220,12 +242,12 @@ export default function TransactionsPage() {
   }
   const [search, setSearch]             = useState('');
   const narrow = useNarrowScreen();
-  const filtersActive = !!search || accountFilter !== 'all' || categoryFilter !== 'all' || sortMode !== 'date-desc';
-  const clearFilters = () => { setSearch(''); setAccountFilter('all'); setCategoryFilter('all'); setSortMode('date-desc'); };
+  const filtersActive = !!search || accountFilter !== 'all' || categoryFilter !== 'all' || sourceFilter !== 'all' || !!importFilter || sortMode !== 'date-desc';
+  const clearFilters = () => { setSearch(''); setAccountFilter('all'); setCategoryFilter('all'); setSourceFilter('all'); setImportFilter(null); setSortMode('date-desc'); };
   /* Phones: sort / account / category / group-by live in a bottom sheet behind one
      "Filters" button beside the search box; the badge counts the non-default ones. */
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filtersBadge = (sortMode !== 'date-desc' ? 1 : 0) + (accountFilter !== 'all' ? 1 : 0) + (categoryFilter !== 'all' ? 1 : 0);
+  const filtersBadge = (sortMode !== 'date-desc' ? 1 : 0) + (accountFilter !== 'all' ? 1 : 0) + (categoryFilter !== 'all' ? 1 : 0) + (sourceFilter !== 'all' ? 1 : 0);
   const sheetBadge = narrow ? filtersBadge : (sortMode !== 'date-desc' ? 1 : 0) + (groupBy !== DEFAULT_GROUP_BY ? 1 : 0);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [pickerPos, setPickerPos]       = useState<PickerPos | null>(null);
@@ -349,12 +371,22 @@ export default function TransactionsPage() {
     setAccountFilter(summary.accounts.length === 1 ? summary.accounts[0].id : 'all');
   }
 
+  /* "View" on a past import: period over its range, that account, only its rows. */
+  function viewImport(imp: ImportRecord) {
+    setImportAccount(null);
+    if (imp.fromDate && imp.toDate) setPeriod(normalizePeriod({ kind: 'custom', from: imp.fromDate, to: imp.toDate }));
+    setAccountFilter(imp.bankAccountId);
+    setImportFilter({ id: imp.id, record: imp });
+  }
+
   /* Shared by both import modals. A batch of files arrives as one call. */
   function handleImported(results: FileImportOutcome[]) {
     setImportAccount(null);
     setShowFileImport(false);
     const summary = summarizeImports(results);
     jumpToImportedRange(summary);
+    // One record (one dialog run, or one file) → open the ledger on exactly its rows.
+    setImportFilter(summary.importIds.length === 1 ? { id: summary.importIds[0], record: null } : null);
     loadTransactions();
     setImportToast(summary);
     if (importToastTimer.current) clearTimeout(importToastTimer.current);
@@ -365,7 +397,12 @@ export default function TransactionsPage() {
      of whole months, or the same-length span immediately before a custom range. */
   const prevRange = useMemo(() => ({ from: range.prevFrom, to: range.prevTo, label: range.prevLabel }), [range]);
 
+  /* A deep link (?from&to, ?importId) changes the period right after mount, so two
+     loads run at once; only the newest may write the list, or the month's empty
+     answer lands after the linked range's rows and the page reads "No transactions". */
+  const loadSeq = useRef(0);
   const loadTransactions = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       // Explicit limit: the API default is 500, which silently cut a busy month or a custom range.
@@ -378,10 +415,11 @@ export default function TransactionsPage() {
             .then((r) => r.json()).catch(() => [])
         : Promise.resolve([]);
       const [data, prevData] = await Promise.all([cur, prev]);
+      if (seq !== loadSeq.current) return; // a newer load is in flight
       setTransactions(Array.isArray(data) ? data : []);
       setPrevTransactions(Array.isArray(prevData) ? prevData : []);
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [from, to, prevRange]);
 
@@ -1005,6 +1043,7 @@ export default function TransactionsPage() {
     if (filter === 'recurring'     && !isRecurringTx(t)) return false;
     if (accountFilter !== 'all'    && t.bankAccountId !== accountFilter) return false;
     if (categoryFilter !== 'all'   && t.categoryId !== categoryFilter) return false;
+    if (!matchesSource(t, sourceFilter, importFilter?.id ?? null)) return false;
     if (search && !t.name.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
@@ -1078,6 +1117,12 @@ export default function TransactionsPage() {
           <option value="all">{phone ? 'All categories' : 'Category: All'}</option>
           {categories.map((c) => (
             <option key={c.id} value={c.id}>{c.icon} {c.name}</option>
+          ))}
+        </select>
+        <select value={sourceFilter} onChange={(e) => { if (isSourceFilter(e.target.value)) setSourceFilter(e.target.value); }}
+          aria-label="Filter by source" data-testid="tx-source" className={`${cls} ${phone ? '' : 'max-w-44'}`} style={style}>
+          {SOURCE_FILTERS.map((o) => (
+            <option key={o.id} value={o.id}>{phone ? o.short : o.label}</option>
           ))}
         </select>
       </>
@@ -1397,6 +1442,24 @@ export default function TransactionsPage() {
               </button>
             )}
           </div>
+
+          {/* ── One import: the chip names the run; × goes back to the whole ledger ── */}
+          {importFilter && (
+            <div className="flex items-center gap-2 flex-wrap" data-testid="tx-import-chip">
+              <span className="inline-flex items-center gap-1.5 max-w-full pl-2.5 pr-1 py-1 rounded-lg text-xs font-semibold"
+                style={{ background: 'color-mix(in srgb, var(--color-primary) 14%, transparent)', border: '1px solid color-mix(in srgb, var(--color-primary) 35%, transparent)', color: 'var(--color-primary)' }}>
+                <span aria-hidden="true">📄</span>
+                <span className="truncate">
+                  {importFilter.record
+                    ? importChipLabel(importFilter.record)
+                    : importChipLabel({ fileName: null, fromDate: null, toDate: null, remaining: ledger.filter((t) => t.importId === importFilter.id).length })}
+                </span>
+                <button type="button" onClick={() => setImportFilter(null)} aria-label="Show every transaction again"
+                  className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-[var(--color-elevated)]">×</button>
+              </span>
+              <span className="text-fine" style={{ color: 'var(--color-text-muted)' }}>Showing only this import&apos;s rows</span>
+            </div>
+          )}
 
           {/* ── Status tabs ── */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -3098,6 +3161,8 @@ export default function TransactionsPage() {
             account={importAccount}
             onClose={() => setImportAccount(null)}
             onImported={(result) => handleImported([{ fileName: '', ...result }])}
+            onUndone={() => { setImportFilter(null); loadTransactions(); }}
+            onViewImport={viewImport}
           />
         )}
 

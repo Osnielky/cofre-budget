@@ -100,9 +100,22 @@ export class TransactionsController {
   @Post('import')
   importCsv(
     @Request() req: any,
-    @Body() body: { bankAccountId: string; rows: CsvRow[]; finalBalance?: number },
+    @Body() body: { bankAccountId: string; rows: CsvRow[]; finalBalance?: number; importId?: string; fileName?: string },
   ) {
-    return this.service.importCsv(req.user.id, body.bankAccountId, body.rows, body.finalBalance);
+    return this.service.importCsv(req.user.id, body.bankAccountId, body.rows, body.finalBalance, {
+      importId: typeof body.importId === 'string' ? body.importId : undefined,
+      fileName: typeof body.fileName === 'string' ? body.fileName : undefined,
+    });
+  }
+
+  @Get('imports')
+  listImports(@Request() req: any, @Query('accountId') accountId?: string) {
+    return this.service.listImports(req.user.id, accountId || undefined);
+  }
+
+  @Delete('imports/:id')
+  undoImport(@Param('id') id: string, @Request() req: any) {
+    return this.service.undoImport(req.user.id, id);
   }
 
   @Post(':id/split')

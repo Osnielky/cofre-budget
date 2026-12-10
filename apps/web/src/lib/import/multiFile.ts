@@ -129,6 +129,8 @@ export interface FileImportOutcome {
   skipped: number;
   account: ImportAccount;
   dateRange: { from: string; to: string } | null;
+  /** The import record the rows were stamped with (undo / "find by import"). */
+  importId?: string | null;
 }
 
 export interface ImportSummary {
@@ -137,20 +139,24 @@ export interface ImportSummary {
   skipped: number;
   accounts: ImportAccount[];
   dateRange: { from: string; to: string } | null;
+  /** Distinct import records of the batch, in file order. */
+  importIds: string[];
 }
 
 export function summarizeImports(outcomes: FileImportOutcome[]): ImportSummary {
   const accounts: ImportAccount[] = [];
   let imported = 0, skipped = 0;
   const froms: string[] = [], tos: string[] = [];
+  const importIds: string[] = [];
   for (const o of outcomes) {
     imported += o.imported;
     skipped += o.skipped;
     if (!accounts.some((a) => a.id === o.account.id)) accounts.push(o.account);
     if (o.dateRange) { froms.push(o.dateRange.from); tos.push(o.dateRange.to); }
+    if (o.importId && !importIds.includes(o.importId)) importIds.push(o.importId);
   }
   const dateRange = froms.length
     ? { from: froms.reduce((a, b) => (b < a ? b : a)), to: tos.reduce((a, b) => (b > a ? b : a)) }
     : null;
-  return { files: outcomes.length, imported, skipped, accounts, dateRange };
+  return { files: outcomes.length, imported, skipped, accounts, dateRange, importIds };
 }
