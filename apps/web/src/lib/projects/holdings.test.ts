@@ -58,7 +58,7 @@ describe('kpiTiles', () => {
   it('leads with live unrealized P&L when the broker prices the positions', () => {
     const tiles = kpiTiles(figures, { value: 40318, invested: 39000, costBasis: 37000, unrealized: 2000, unrealizedPct: 5.41, cash: 1318, positions: 3, priced: 3, unknownCost: 0 }, 'live');
     expect(tiles.map((t) => [t.label, t.value])).toEqual([
-      ['Unrealized P&L', '+$2,000.00'], ['Realized', '-$1,975.82'], ['Dividends & interest', '+$5.67'], ['Fees', '$0.00'], ['You added', '+$500.00'], ['Cash', '$1,318.00'],
+      ['Unrealized P&L · today', '+$2,000.00'], ['Realized', '-$1,975.82'], ['Dividends & interest', '+$5.67'], ['Fees', '$0.00'], ['You added', '+$500.00'], ['Cash', '$1,318.00'],
     ]);
     expect(tiles[0]).toMatchObject({ sub: '+5.41% on $37,000.00 invested', tone: 'up' });
     expect(tiles[4].sub).toBe('$500.00 in · $0.00 out');

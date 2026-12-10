@@ -164,7 +164,10 @@ export interface PerformanceSummary {
 /** 0 for buys and everything else, 1 for sells, 2 for a split's legs — the same-day tie-break.
     Plaid dates the split on its effective day together with that day's pre-split trades
     (Schwab's "REVERSE SPLIT EFF" purchases), so the split applies after them. */
-const sideRank = (r: ActivityRow) => classifyActivity(r) === 'split' ? 2 : (Number(r.quantity) || 0) < 0 ? 1 : 0;
+/* Within a day: split legs first (a split is effective at the open, and rows carry
+   trade dates — Plaid's posting dates are moved back in `toActivityRow`), then buys,
+   then sells. */
+const sideRank = (r: ActivityRow) => classifyActivity(r) === 'split' ? -1 : (Number(r.quantity) || 0) < 0 ? 1 : 0;
 const EPS = 1e-9;
 
 /** Scale a book's lots by `ratio`: the quantity grows by it, the cost per unit shrinks
@@ -246,7 +249,7 @@ export function computePerformance(input: ActivityRow[]): PerformanceSummary {
     const kind = classifyActivity(row);
     const amt = Number(row.amount) || 0;
     if (kind === 'split') {
-      /* The day's split legs sit together at the end of the day (sideRank). */
+      /* The day's split legs sit together at the start of the day (sideRank). */
       let j = i;
       while (j < rows.length && rows[j].date === row.date && classifyActivity(rows[j]) === 'split') j += 1;
       applySplits(rows.slice(i, j), lots, names);

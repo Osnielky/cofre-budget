@@ -128,7 +128,7 @@ const sign = (n: number): KpiTile['tone'] => (n > 0 ? 'up' : n < 0 ? 'down' : 'f
 export function kpiTiles(f: PeriodFigures, t: HoldingsTotals, status: HoldingsStatus): KpiTile[] {
   const live = status === 'live';
   const unrealized: KpiTile = live && t.unrealized != null
-    ? { label: 'Unrealized P&L', value: money(t.unrealized, true), sub: `${t.unrealizedPct == null ? '' : `${signedPct(t.unrealizedPct)} on `}${money(t.costBasis)} invested${t.unknownCost ? ` · ${t.unknownCost} position${t.unknownCost === 1 ? '' : 's'} with unknown cost left out` : ''}`, tone: sign(t.unrealized) }
+    ? { label: 'Unrealized P&L · today', value: money(t.unrealized, true), sub: `${t.unrealizedPct == null ? '' : `${signedPct(t.unrealizedPct)} on `}${money(t.costBasis)} invested${t.unknownCost ? ` · ${t.unknownCost} position${t.unknownCost === 1 ? '' : 's'} with unknown cost left out` : ''}`, tone: sign(t.unrealized) }
     : f.unrealized != null
     ? { label: 'Unrealized', value: money(f.unrealized, true), sub: 'Still held · this period', tone: sign(f.unrealized) }
     : { label: 'Unrealized', value: '—', sub: 'Needs prices or history', tone: 'muted' };

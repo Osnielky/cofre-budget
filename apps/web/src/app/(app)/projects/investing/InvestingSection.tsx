@@ -1,17 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { StretchTabs } from '@/components/ui/StretchTabs';
 import StatTile from '@/components/StatTile';
 import BankLogo from '@/components/BankLogo';
 import { BANKS } from '@/components/BankSelect';
 import { useThemeColors } from '@/components/ThemeProvider';
-import { makeChartTheme } from '@/components/dashboard/chartTheme';
+import { fmtAxis, makeChartTheme } from '@/components/dashboard/chartTheme';
 import { useNarrowScreen } from '@/hooks/useNarrowScreen';
 import PeriodPicker from '@/components/PeriodPicker';
 import { monthKey } from '@/lib/period';
-import { PERIOD_TABS, filterTrades, headlineLines, periodCaption, portfolioPeriodParam, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, type AccountPortfolio, type ClosedTrade, type PortfolioSymbol, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint, type TradeFilter } from '@/lib/projects/investing';
+import { PERIOD_TABS, filterTrades, periodCaption, portfolioPeriodParam, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, resultHeadline, cumulativeDaily, calendarMonth, tradeQuality, type AccountPortfolio, type ClosedTrade, type PortfolioSymbol, type PortfolioDay, type PeriodFigures, type PortfolioMonth, type PortfolioPeriod, type ProjectPortfolio, type SeriesPoint, type TradeFilter } from '@/lib/projects/investing';
 import { accountStatusLine, ago, allocationSlices, kpiTiles, money, refreshableItems, signedPct, type AccountHoldings, type HoldingRow, type HoldingsResult, type KpiTile, type ProjectHoldings } from '@/lib/projects/holdings';
 import { panel } from '../TradingPerformance';
 import MoveAccountModal from '../MoveAccountModal';
@@ -110,6 +110,9 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
   const figures: PeriodFigures = view ? view.period : data.combined.period;
   const series = view ? view.series : data.combined.series;
   const byMonth = view ? view.byMonth : data.combined.byMonth;
+  const daily = view ? view.daily : data.combined.daily;
+  const trades = view ? view.trades : data.combined.trades;
+  const symbols = view ? view.symbols : data.combined.symbols;
   const result: HoldingsResult | null = holdings ? (hview ?? holdings.combined) : null;
   const unknownSymbols = view ? view.unknownBasisSymbols : [...new Set(data.accounts.flatMap((a) => a.unknownBasisSymbols))];
   const notice = unknownBasisNotice(unknownSymbols, figures.unknownBasisProceeds);
@@ -149,8 +152,19 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
         </div>
       </div>
 
-      <Hero f={figures} scopeLabel={scopeLabel} />
+      <ResultHero f={figures} scopeLabel={scopeLabel} />
       <KpiTiles f={figures} result={result} />
+
+      {/* ── How the period went: the running P&L and, in the Month view, the trading calendar ── */}
+      {period === 'month' ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <PnlCurve daily={daily} />
+          <PnlCalendar daily={daily} month={month} />
+        </div>
+      ) : (
+        <PnlCurve daily={daily} />
+      )}
+      <TradeQualityStrip trades={trades} daily={daily} />
 
       <AccountsPanel projectId={project.id} accounts={holdings?.accounts ?? []} portfolio={data.accounts} selectedId={view?.account.id ?? null} several={several}
         onSelect={onSelectAccount} refreshing={refreshing} onRefresh={(itemId) => refresh([itemId], itemId)}
@@ -163,9 +177,12 @@ export default function InvestingSection({ project, accountId, onSelectAccount, 
 
       <Positions result={result} withAccount={!hview && several} />
 
-      <ClosedTrades trades={view ? view.trades : data.combined.trades} withAccount={!view && several} />
+      <ClosedTrades trades={trades} withAccount={!view && several} />
 
-      <BySymbol symbols={view ? view.symbols : data.combined.symbols} />
+      <div className="grid gap-4 xl:grid-cols-5">
+        <div className="xl:col-span-3 min-w-0"><BySymbol symbols={symbols} /></div>
+        <div className="xl:col-span-2 min-w-0"><SymbolBars symbols={symbols} /></div>
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
         <FlowsByMonth months={byMonth} />
@@ -189,27 +206,168 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
   );
 }
 
-/* ── Hero: the value today, the period's gain, where it started ── */
-function Hero({ f, scopeLabel }: { f: PeriodFigures; scopeLabel: string }) {
-  const lines = headlineLines(f);
-  const tookOut = f.netDeposits < 0;
+/* ── Hero: the period's net result (always known) and what the account value did ── */
+function ResultHero({ f, scopeLabel }: { f: PeriodFigures; scopeLabel: string }) {
+  const h = resultHeadline(f);
   return (
     <div className="p-4 sm:p-5 flex flex-col gap-2" style={panel} data-testid="investing-headline">
       <div className="flex items-baseline justify-between gap-3 flex-wrap">
-        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>{scopeLabel} value</p>
+        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>{scopeLabel} · net result</p>
         <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>{periodCaption(f)}</p>
       </div>
-      <p className="text-3xl sm:text-4xl font-bold tabular-nums leading-none" style={{ color: lines.value.to == null ? 'var(--color-text-muted)' : 'var(--color-text-primary)' }}>{lines.value.to ?? 'Value not known'}</p>
-      {f.gain != null ? (
-        <p className="flex items-baseline gap-2 flex-wrap text-sm">
-          <span className="font-bold tabular-nums" style={{ color: TONE[lines.result.tone] }}>{lines.result.value}{lines.result.pct ? ` (${lines.result.pct})` : ''}</span>
-          <span style={{ color: 'var(--color-text-secondary)' }}>{f.gain < 0 ? 'loss' : 'gain'} this period{f.netDeposits !== 0 ? ` · after ${lines.moved.value} ${tookOut ? 'taken out' : 'added'}` : ''}</span>
-        </p>
+      <p className="text-3xl sm:text-4xl font-bold tabular-nums leading-none" style={{ color: TONE[h.tone] }} data-testid="investing-net-result">{h.value}</p>
+      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{h.breakdown}</p>
+      <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>{h.valueLine}</p>
+    </div>
+  );
+}
+
+/* ── P&L over the period: a bar per day with activity, the running total as a line ── */
+function PnlCurve({ daily }: { daily: PortfolioDay[] }) {
+  const c = useThemeColors();
+  const theme = useMemo(() => makeChartTheme(c), [c]);
+  const narrow = useNarrowScreen();
+  const points = useMemo(() => cumulativeDaily(daily), [daily]);
+  const last = points[points.length - 1];
+  return (
+    <div className="p-3 sm:p-4 h-full" style={panel} data-testid="investing-pnl-curve">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-2">
+        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>P&L over the period</p>
+        {last && <p className="text-fine tabular-nums" style={{ color: 'var(--color-text-muted)' }}>{points.length} active day{points.length === 1 ? '' : 's'} · ends at <span className="font-semibold" style={{ color: TONE[toneOf(last.cumulative)] }}>{money(last.cumulative, true)}</span></p>}
+      </div>
+      {points.length === 0 ? (
+        <p className="text-xs px-3 py-6 text-center" style={{ color: 'var(--color-text-muted)' }}>Nothing was closed or paid out in this period.</p>
       ) : (
-        <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{lines.result.note}</p>
+        <div style={{ height: narrow ? 180 : 240 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={points} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid {...theme.grid} />
+              <XAxis dataKey="date" {...theme.xAxis} tickFormatter={shortDate} minTickGap={28} />
+              <YAxis {...theme.yAxis} domain={['auto', 'auto']} tickFormatter={(v) => `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`} />
+              <Tooltip {...theme.tooltip} labelFormatter={(d) => longDate(String(d))} formatter={(v, name) => [money(Number(v), true), name === 'net' ? 'Day' : 'Running total']} />
+              <ReferenceLine y={0} stroke="var(--color-border)" />
+              <Bar dataKey="net" name="net" maxBarSize={18} radius={[3, 3, 0, 0]}>
+                {points.map((pt) => <Cell key={pt.date} fill={pt.net >= 0 ? c.green : c.rose} fillOpacity={0.85} />)}
+              </Bar>
+              <Line type="monotone" dataKey="cumulative" name="cumulative" stroke={c.sky} strokeWidth={2} dot={points.length <= 20} activeDot={{ r: 4 }} />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
       )}
-      {lines.value.from != null && (
-        <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>Started the period at {lines.value.from} · {lines.moved.detail} · gain = end − start − what you added</p>
+    </div>
+  );
+}
+
+/* ── The month as a trading calendar: one cell per weekday, tinted by the day's result ── */
+function PnlCalendar({ daily, month }: { daily: PortfolioDay[]; month: string }) {
+  const cal = useMemo(() => calendarMonth(daily, month), [daily, month]);
+  const max = Math.max(1, ...cal.weeks.flatMap((w) => w.days.map((d) => Math.abs(d.net ?? 0))));
+  const narrow = useNarrowScreen();
+  const short = (n: number) => {
+    const a = Math.abs(n);
+    const s = a >= 1000 ? `${(a / 1000).toFixed(a >= 10000 ? 0 : 1)}k` : a >= 100 ? a.toFixed(0) : a.toFixed(a >= 10 ? 0 : 2);
+    return `${n < 0 ? '-' : '+'}$${s}`;
+  };
+  const cellBg = (net: number | null) => {
+    if (net == null || net === 0) return 'var(--color-elevated)';
+    const pct = Math.round(12 + 48 * Math.min(1, Math.abs(net) / max));
+    return `color-mix(in srgb, ${net > 0 ? 'var(--color-green)' : 'var(--color-rose)'} ${pct}%, transparent)`;
+  };
+  return (
+    <div className="p-3 sm:p-4 h-full" style={panel} data-testid="investing-calendar">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-2">
+        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>Daily P&L calendar</p>
+        <p className="text-fine tabular-nums" style={{ color: 'var(--color-text-muted)' }} data-testid="investing-calendar-summary">
+          <span style={{ color: 'var(--color-green)' }}>{cal.greenDays} green</span> · <span style={{ color: 'var(--color-rose)' }}>{cal.redDays} red</span>
+          {cal.best && <> · best {shortDate(cal.best.date)} <span style={{ color: 'var(--color-green)' }}>{money(cal.best.net, true)}</span></>}
+          {cal.worst && <> · worst {shortDate(cal.worst.date)} <span style={{ color: 'var(--color-rose)' }}>{money(cal.worst.net, true)}</span></>}
+        </p>
+      </div>
+      <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) minmax(0, 1.1fr)' }}>
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Week'].map((d) => (
+          <p key={d} className="text-fine text-center uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>{narrow ? d.slice(0, 1) : d}</p>
+        ))}
+        {cal.weeks.map((w, wi) => (
+          <Fragment key={wi}>
+            {w.days.map((d) => (
+              <div key={d.date} className="rounded-lg px-1 py-1.5 sm:px-2 sm:py-2 min-h-[44px] sm:min-h-[56px] flex flex-col justify-between"
+                style={{ background: d.inMonth ? cellBg(d.net) : 'transparent', opacity: d.inMonth ? 1 : 0.35, border: '1px solid var(--color-border)' }}
+                title={d.net == null ? d.date : `${longDate(d.date)}: ${money(d.net, true)}${d.trades ? ` · ${d.trades} trade${d.trades === 1 ? '' : 's'}` : ''}`}>
+                <span className="text-fine tabular-nums" style={{ color: 'var(--color-text-muted)' }}>{d.dayOfMonth}</span>
+                {d.net != null && d.inMonth && (
+                  <span className="text-fine sm:text-xs font-semibold tabular-nums leading-tight" style={{ color: 'var(--color-text-primary)' }}>
+                    {short(d.net)}
+                    {!narrow && d.trades > 0 && <span className="block text-fine font-normal" style={{ color: 'var(--color-text-secondary)' }}>{d.trades} tr</span>}
+                  </span>
+                )}
+              </div>
+            ))}
+            <div className="rounded-lg px-1 py-1.5 sm:px-2 sm:py-2 flex flex-col justify-between" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
+              <span className="text-fine" style={{ color: 'var(--color-text-muted)' }}>{w.trades ? `${w.trades} tr` : ''}</span>
+              <span className="text-fine sm:text-xs font-bold tabular-nums" style={{ color: TONE[toneOf(w.total)] }}>{w.trades || w.total ? short(w.total) : '—'}</span>
+            </div>
+          </Fragment>
+        ))}
+      </div>
+      <p className="mt-2 text-fine tabular-nums flex items-baseline justify-between" style={{ color: 'var(--color-text-muted)' }}>
+        <span>Month</span>
+        <span className="font-bold text-xs" style={{ color: TONE[toneOf(cal.total)] }}>{money(cal.total, true)}</span>
+      </p>
+    </div>
+  );
+}
+
+/* ── Trade quality: the figures a trading journal keeps ── */
+function TradeQualityStrip({ trades, daily }: { trades: ClosedTrade[]; daily: PortfolioDay[] }) {
+  const q = tradeQuality(trades, daily);
+  const m = (n: number | null, signed = false) => (n == null ? '—' : money(n, signed));
+  const tiles: { label: string; value: string; sub: string; tone?: string }[] = [
+    { label: 'Win rate', value: q.winRate == null ? '—' : `${q.winRate}%`, sub: `${q.wins} wins · ${q.losses} losses of ${q.trades}`, tone: q.winRate == null ? undefined : q.winRate >= 50 ? TONE.up : TONE.down },
+    { label: 'Profit factor', value: q.profitFactor == null ? (q.grossWin > 0 ? '∞' : '—') : q.profitFactor.toFixed(2), sub: `won ${money(q.grossWin)} · lost ${money(q.grossLoss)}`, tone: q.profitFactor == null ? undefined : q.profitFactor >= 1 ? TONE.up : TONE.down },
+    { label: 'Avg win / avg loss', value: `${m(q.avgWin)} / ${m(q.avgLoss)}`, sub: q.avgWin != null && q.avgLoss ? `${(q.avgWin / q.avgLoss).toFixed(2)}× payoff ratio` : 'per closed trade' },
+    { label: 'Expectancy', value: m(q.expectancy, true), sub: 'Average result per trade', tone: q.expectancy == null ? undefined : TONE[toneOf(q.expectancy)] },
+    { label: 'Avg hold', value: q.avgHoldDays == null ? '—' : q.avgHoldDays < 1 ? 'same day' : `${q.avgHoldDays} day${q.avgHoldDays === 1 ? '' : 's'}`, sub: `${q.longs} long · ${q.shorts} short` },
+    { label: 'Green / red days', value: `${q.greenDays} / ${q.redDays}`, sub: q.greenDays + q.redDays ? `${Math.round((q.greenDays / (q.greenDays + q.redDays)) * 100)}% of active days positive` : 'No active days' },
+    { label: 'Best day', value: q.bestDay ? money(q.bestDay.net, true) : '—', sub: q.bestDay ? longDate(q.bestDay.date) : 'No winning day', tone: q.bestDay ? TONE.up : undefined },
+    { label: 'Worst day', value: q.worstDay ? money(q.worstDay.net, true) : '—', sub: q.worstDay ? longDate(q.worstDay.date) : 'No losing day', tone: q.worstDay ? TONE.down : undefined },
+  ];
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3" data-testid="investing-quality">
+      {tiles.map((t) => <StatTile key={t.label} size="sm" tone="inset" label={t.label} value={t.value} sub={t.sub} valueTone={t.tone} />)}
+    </div>
+  );
+}
+
+/* ── P&L by symbol as horizontal bars (the table's top rows) ── */
+const SYMBOL_BARS = 10;
+function SymbolBars({ symbols }: { symbols: PortfolioSymbol[] }) {
+  const c = useThemeColors();
+  const theme = useMemo(() => makeChartTheme(c), [c]);
+  const data = useMemo(() => [...symbols].sort((a, b) => Math.abs(b.total) - Math.abs(a.total)).slice(0, SYMBOL_BARS).sort((a, b) => b.total - a.total), [symbols]);
+  return (
+    <div className="p-3 sm:p-4 h-full" style={panel} data-testid="investing-symbol-bars">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap mb-2">
+        <p className={eyebrow} style={{ color: 'var(--color-text-muted)' }}>P&L by symbol</p>
+        {symbols.length > SYMBOL_BARS && <p className="text-fine" style={{ color: 'var(--color-text-muted)' }}>largest {SYMBOL_BARS} of {symbols.length}</p>}
+      </div>
+      {data.length === 0 ? (
+        <p className="text-xs px-3 py-6 text-center" style={{ color: 'var(--color-text-muted)' }}>Nothing to chart for this period.</p>
+      ) : (
+        <div style={{ height: Math.max(140, 28 * data.length + 24) }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid {...theme.grid} horizontal={false} />
+              <XAxis type="number" {...theme.xAxis} tickFormatter={fmtAxis} />
+              {/* The category axis names the tickers — the theme's yAxis default formats money. */}
+              <YAxis type="category" dataKey="symbol" {...theme.yAxis} width={52} tickFormatter={(v) => String(v)} />
+              <Tooltip {...theme.tooltip} formatter={(v) => [money(Number(v), true), 'Total']} />
+              <ReferenceLine x={0} stroke="var(--color-border)" />
+              <Bar dataKey="total" name="total" maxBarSize={18} radius={[0, 3, 3, 0]}>
+                {data.map((s) => <Cell key={s.symbol} fill={s.total >= 0 ? c.green : c.rose} fillOpacity={0.85} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       )}
     </div>
   );

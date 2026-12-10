@@ -151,6 +151,10 @@ export interface PortfolioSymbol {
   total: number;
 }
 
+/** One day with activity inside the period: realized P&L of the trades closed that day,
+    dividends / interest received, fees charged, and how many trades closed. */
+export interface PortfolioDay { date: string; realized: number; income: number; fees: number; trades: number }
+
 export interface PortfolioFigures {
   period: PeriodFigures;
   series: SeriesPoint[];
@@ -159,6 +163,29 @@ export interface PortfolioFigures {
   trades: ClosedTrade[];
   /** Results by symbol inside the period, best total first. */
   symbols: PortfolioSymbol[];
+  /** Days with activity inside the period, oldest first (the P&L curve and the calendar). */
+  daily: PortfolioDay[];
+}
+
+const roundDay = (d: PortfolioDay): PortfolioDay => ({ ...d, realized: cents(d.realized), income: cents(d.income), fees: cents(d.fees) });
+
+/** The period's closed trades plus its income / fee rows, bucketed by day. */
+function daysInPeriod(trades: ClosedTrade[], rows: PortfolioInput['rows'], from: string, to: string): PortfolioDay[] {
+  const map = new Map<string, PortfolioDay>();
+  const at = (date: string) => {
+    let d = map.get(date);
+    if (!d) { d = { date, realized: 0, income: 0, fees: 0, trades: 0 }; map.set(date, d); }
+    return d;
+  };
+  for (const t of trades) { const d = at(t.date); d.realized += t.pnl; d.trades += 1; }
+  for (const r of rows) {
+    if (r.date < from || r.date > to) continue;
+    const kind = classifyActivity(r);
+    if (kind === 'income') at(r.date).income += Number(r.amount) || 0;
+    else if (kind === 'fee') at(r.date).fees += Math.abs(Number(r.amount) || 0);
+    else if (kind === 'cash_in_lieu') at(r.date).realized += Number(r.amount) || 0;
+  }
+  return [...map.values()].map(roundDay).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 const sortSymbols = (list: Iterable<PortfolioSymbol>): PortfolioSymbol[] =>
@@ -187,7 +214,7 @@ function symbolsInPeriod(trades: ClosedTrade[], rows: PortfolioInput['rows'], fr
   return sortSymbols(map.values());
 }
 
-export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[]; trades: ClosedTrade[]; symbols: PortfolioSymbol[] } {
+export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMonth: PortfolioMonth[]; series: SeriesPoint[]; trades: ClosedTrade[]; symbols: PortfolioSymbol[]; daily: PortfolioDay[] } {
   const history = sorted(input.snapshots);
   const firstKnownDate = history[0]?.date ?? null;
   const open = input.from == null;
@@ -243,6 +270,7 @@ export function portfolioFigures(input: PortfolioInput): PeriodFigures & { byMon
     series: valueSeries(history, input.from, to),
     trades,
     symbols: symbolsInPeriod(trades, input.rows, from, to),
+    daily: daysInPeriod(trades, input.rows, from, to),
   };
 }
 
@@ -286,5 +314,15 @@ export function combinePortfolios(parts: (PortfolioFigures & { label?: string })
     b.trades += s.trades; b.wins += s.wins; b.losses += s.losses; b.realized += s.realized; b.income += s.income; b.fees += s.fees;
     symbolMap.set(s.symbol, b);
   }
-  return { period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)), trades, symbols: sortSymbols(symbolMap.values()) };
+  const dayMap = new Map<string, PortfolioDay>();
+  for (const p of parts) for (const d of p.daily ?? []) {
+    const b = dayMap.get(d.date) ?? { date: d.date, realized: 0, income: 0, fees: 0, trades: 0 };
+    b.realized += d.realized; b.income += d.income; b.fees += d.fees; b.trades += d.trades;
+    dayMap.set(d.date, b);
+  }
+  return {
+    period, series, byMonth: [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month)), trades,
+    symbols: sortSymbols(symbolMap.values()),
+    daily: [...dayMap.values()].map(roundDay).sort((a, b) => a.date.localeCompare(b.date)),
+  };
 }

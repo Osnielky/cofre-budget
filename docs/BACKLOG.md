@@ -305,8 +305,23 @@ engine fix for sells with no purchase in the history.
   engine pairs them and re-bases the lots, counts cash in lieu as realized and reads
   a directionless transfer's sign. Left: a split on a **manual / CSV** account has no
   legs at all — a "record a split" action on the holding (ratio + date) would cover it.
-  **Settlement dating:** Plaid dates trades T+1, so a Cofre month is the broker's
-  month shifted by a day; a trade-date view would need a source Plaid does not offer.
+  ~~**Settlement dating.**~~ Fixed 2026-12-10: Plaid's date on a buy / sell is the
+  posting (settlement) date, one business day after the trade under T+1; the
+  portfolio read moves every Plaid trade back to its trade date
+  (`investments/trade-date.ts`, rule-based NYSE holidays, T+2 before 2024-05-28), so
+  months match the broker's statement. Left: the **Transactions page Trades tab**
+  still lists the posting date (the row itself is not rewritten); the holiday rules
+  are NYSE only (a non-US broker on Plaid would be off by a day around its own
+  holidays); a Plaid row that Plaid itself already dates on the trade date (none seen
+  so far) would move one day too far.
+- **Investing dashboard (2026-12-10) follow-ups:** the result hero, P&L curve, daily
+  calendar, trade-quality strip and symbol bars read the period's closed trades, so
+  the open positions' move inside the period is still one residual figure
+  (Unrealized tile) — per-position unrealized by period needs priced holdings at both
+  ends; the daily calendar counts a day green / red on realized + income − fees only
+  (no mark-to-market); the trading project view has none of the new panels yet
+  (give `AccountView` the same `daily` / `symbols` figures); March on the owner's
+  account still differs from the broker by the documented cash-in-lieu folding.
 - **Fractional-share cost after a split.** The cash-in-lieu row is counted as
   realized while the fraction's cost stays in the surviving lots (≈ $35 once per
   split on the owner's account). Trimming it would mean pairing the next day's

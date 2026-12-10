@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERIOD_TABS, filterTrades, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, type ClosedTrade, type PeriodFigures, type PortfolioSymbol } from './investing';
+import { PERIOD_TABS, filterTrades, headlineLines, investingHeadline, periodCaption, portfolioPeriodParam, tileTone, tradeFilterTabs, tradePct, tradeStats, unknownBasisNotice, symbolTotals, symbolWinRate, netResult, resultHeadline, cumulativeDaily, calendarMonth, tradeQuality, type ClosedTrade, type PeriodFigures, type PortfolioSymbol, type PortfolioDay } from './investing';
 
 const base: PeriodFigures = {
   from: '2026-01-01', to: '2026-11-18', startValue: 30000, firstKnownDate: '2025-06-01', endValue: 37800,
@@ -131,5 +131,75 @@ describe('results by symbol', () => {
     expect(symbolWinRate(symbols[0])).toBe(50);
     expect(symbolWinRate(symbols[2])).toBeNull();
     expect(symbolWinRate(symbols[3])).toBe(0);
+  });
+});
+
+describe('the period result dashboard', () => {
+  const base: PeriodFigures = {
+    from: '2026-11-01', to: '2026-11-30', startValue: null, firstKnownDate: '2026-12-04', endValue: null,
+    contributions: 2000, withdrawals: 0, netDeposits: 2000, gain: null, realized: 2375.93, income: 14.37, fees: 0.36, unrealized: null, unknownBasisProceeds: 0,
+  };
+  it('netResult is realized + dividends − fees', () => {
+    expect(netResult(base)).toBe(2389.94);
+  });
+  it('resultHeadline leads with the net result and explains the value line from what is known', () => {
+    const h = resultHeadline(base);
+    expect(h.value).toBe('+$2,389.94');
+    expect(h.tone).toBe('up');
+    expect(h.breakdown).toBe('Realized +$2,375.93 · Dividends & interest $14.37 · Fees $0.36');
+    expect(h.valueLine).toBe('Account value not recorded for this period — history starts Dec 4, 2026, so value and unrealized change are known from then on.');
+    const known = resultHeadline({ ...base, startValue: 35100, endValue: 39592, gain: 2492, unrealized: 102.06 });
+    expect(known.valueLine).toBe('Account value $35,100 → $39,592 · +$2,492 (+7.1%) after $2,000 added · unrealized change +$102.06');
+    const endOnly = resultHeadline({ ...base, endValue: 39592 });
+    expect(endOnly.valueLine).toBe('Account value $39,592 at the end of the period — history starts Dec 4, 2026, so the gain is known from the next period on.');
+    expect(resultHeadline({ ...base, realized: -100, income: 0, fees: 0 }).tone).toBe('down');
+  });
+
+  const daily: PortfolioDay[] = [
+    { date: '2026-11-02', realized: 120, income: 0, fees: 0, trades: 2 },
+    { date: '2026-11-03', realized: -40, income: 0, fees: 0, trades: 1 },
+    { date: '2026-11-13', realized: 0, income: 14.37, fees: 0.36, trades: 0 },
+    { date: '2026-11-30', realized: 300.5, income: 0, fees: 0, trades: 3 },
+  ];
+  it('cumulativeDaily carries the running total', () => {
+    expect(cumulativeDaily(daily)).toEqual([
+      { date: '2026-11-02', net: 120, cumulative: 120 },
+      { date: '2026-11-03', net: -40, cumulative: 80 },
+      { date: '2026-11-13', net: 14.01, cumulative: 94.01 },
+      { date: '2026-11-30', net: 300.5, cumulative: 394.51 },
+    ]);
+  });
+  it('calendarMonth lays the month out Monday to Friday with weekly totals, green / red days and best / worst', () => {
+    const cal = calendarMonth(daily, '2026-11');
+    expect(cal.weeks).toHaveLength(5);                 // Nov 2026: Sun 1st … Mon 30th → 5 weeks with weekdays
+    expect(cal.weeks[0].days.map((d) => d.dayOfMonth)).toEqual([2, 3, 4, 5, 6]);
+    expect(cal.weeks[0].days[0]).toEqual({ date: '2026-11-02', dayOfMonth: 2, inMonth: true, net: 120, trades: 2 });
+    expect(cal.weeks[0].days[2].net).toBeNull();        // a weekday with nothing
+    expect(cal.weeks[0].total).toBe(80);
+    expect(cal.weeks[4].days.map((d) => d.inMonth)).toEqual([true, false, false, false, false]); // Dec 1–4 pad the last week
+    expect(cal.weeks[4].total).toBe(300.5);
+    expect(cal.total).toBe(394.51);
+    expect(cal.greenDays).toBe(3);
+    expect(cal.redDays).toBe(1);
+    expect(cal.best).toEqual({ date: '2026-11-30', net: 300.5 });
+    expect(cal.worst).toEqual({ date: '2026-11-03', net: -40 });
+  });
+  it('tradeQuality derives profit factor, averages, expectancy, hold time and the day counts', () => {
+    const trades: ClosedTrade[] = [
+      { date: '2026-11-02', opened: '2026-10-30', symbol: 'SOXL', side: 'long', quantity: 10, entry: 20, exit: 28, fees: 0, pnl: 80 },
+      { date: '2026-11-02', opened: '2026-11-02', symbol: 'TQQQ', side: 'long', quantity: 5, entry: 60, exit: 68, fees: 0, pnl: 40 },
+      { date: '2026-11-03', opened: '2026-11-03', symbol: 'SOXS', side: 'short', quantity: 5, entry: 60, exit: 68, fees: 0, pnl: -40 },
+      { date: '2026-11-30', opened: '2026-11-20', symbol: 'AMD', side: 'long', quantity: 3, entry: 100, exit: 200, fees: 0, pnl: 300.5 },
+      { date: '2026-11-30', opened: null, symbol: 'VTI', side: 'long', quantity: 1, entry: 100, exit: 100, fees: 0, pnl: 0 },
+    ];
+    expect(tradeQuality(trades, daily)).toEqual({
+      trades: 5, wins: 3, losses: 1, winRate: 75,
+      grossWin: 420.5, grossLoss: 40, profitFactor: 10.51,
+      avgWin: 140.17, avgLoss: 40, expectancy: 76.1,
+      avgHoldDays: 3.25, longs: 4, shorts: 1,
+      greenDays: 3, redDays: 1, bestDay: { date: '2026-11-30', net: 300.5 }, worstDay: { date: '2026-11-03', net: -40 },
+    });
+    expect(tradeQuality([], []).profitFactor).toBeNull();
+    expect(tradeQuality([], []).winRate).toBeNull();
   });
 });

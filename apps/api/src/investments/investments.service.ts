@@ -7,19 +7,24 @@ import { Project } from '../projects/project.entity';
 import { ProjectAccount, type TradingAccountMeta } from '../projects/project-account.entity';
 import { ActivityRow, computePerformance, mergePerformance, PerformanceSummary } from './performance';
 import { brokerCashByMonth, cashSummary, tradingOverview, type CashRow, type CashSummary, type MonthFlow, type TradingOverview } from './trading-cash';
-import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioPeriod, type PortfolioSymbol, type SeriesPoint } from './portfolio';
+import { combinePortfolios, periodRange, portfolioFigures, type PeriodFigures, type PortfolioFigures, type PortfolioMonth, type PortfolioDay, type PortfolioPeriod, type PortfolioSymbol, type SeriesPoint } from './portfolio';
 import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
 import { PlaidService } from '../plaid/plaid.service';
 import { combineHoldings, composeAccountHoldings, type AccountHoldingsResult, type HoldingsReason } from './holdings';
 import type { AccountLiveHoldings } from '../plaid/holdings.mapper';
 import type { ClosedTrade, OpenPosition, SymbolSummary } from './performance';
+import { tradeDateFromPosting } from './trade-date';
 
-/** One transaction row as the engine reads it. */
+/** One transaction row as the engine reads it. A Plaid buy / sell is dated by Plaid on
+    its posting day (one business day after the trade), so it is moved back to the
+    trade date here; CSV and hand-entered rows already carry trade dates. */
 export function toActivityRow(t: Transaction): ActivityRow {
+  const type = t.plaidCategory?.[0] ?? null;
+  const posted = t.source === 'plaid' && (type === 'buy' || type === 'sell');
   return {
-    date: t.date,
+    date: posted ? tradeDateFromPosting(t.date) : t.date,
     amount: Number(t.amount),
-    type: t.plaidCategory?.[0] ?? null,
+    type,
     subtype: t.plaidCategory?.[1] ?? null,
     symbol: t.symbol ?? null,
     securityName: t.securityName ?? null,
@@ -66,6 +71,8 @@ export interface AccountPortfolio {
   bySymbol: SymbolSummary[];
   /** Results by symbol inside the period, best first — follows the period picker. */
   symbols: PortfolioSymbol[];
+  /** Days with activity inside the period, oldest first. */
+  daily: PortfolioDay[];
 }
 export interface ProjectPortfolio {
   project: { id: string; name: string };
@@ -155,9 +162,9 @@ export class InvestmentsService {
     const snapshots = (await this.balances?.history([account.id]) ?? []).map((s) => ({ date: s.date, balance: Number(s.balance) }));
     const today = this.today();
     const { from, to } = periodRange(period, today);
-    const { byMonth, series, trades, symbols, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
+    const { byMonth, series, trades, symbols, daily, ...figures } = portfolioFigures({ performance, rows: activity, snapshots, from, to, today, liveBalance: Number(account.balance) });
     return {
-      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth, trades, symbols,
+      account: ref(account), meta: metaOf(link, account), period: figures, series, byMonth, trades, symbols, daily,
       holdings: performance.openPositions, unknownBasisSymbols: performance.unknownBasisSymbols, bySymbol: performance.bySymbol,
     };
   }

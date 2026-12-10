@@ -177,23 +177,25 @@ describe('computePerformance', () => {
     it('a reverse split carries the cost onto the new shares, even when the old leg is filed under the CUSIP name', () => {
       const p = computePerformance([
         buy('2026-03-01', 'SOXS', 600, 2),
-        // Plaid lists the split legs before the day's trades; the split still applies after them.
+        buy('2026-03-04', 'SOXS', 57, 1.9),       // the day before the split (trade date)
+        // Rows carry trade dates: a split is effective at the open, so it applies BEFORE
+        // the day's trades — a share bought on the split day is already a post-split share.
         split('2026-03-05', 'SOXS', 32),
         split('2026-03-05', 'Direxion Semiconductor Bear 3X E', -657),
-        buy('2026-03-05', 'SOXS', 57, 1.9),
+        buy('2026-03-05', 'SOXS', 1, 41.77),
         // the fractional share, paid out as cash the next day
         row({ date: '2026-03-06', type: 'cash', subtype: 'deposit', symbol: 'SOXS', amount: 35.39, price: 1 }),
-        sell('2026-03-06', 'SOXS', 32, 42),
+        sell('2026-03-06', 'SOXS', 33, 42),
       ]);
-      // cost 1200 + 108.30 = 1308.30 now sits on 32 shares; 32 × 42 = 1344
-      expect(p.realizedPnl).toBe(35.7 + 35.39);
+      // cost 1200 + 108.30 = 1308.30 now sits on 32 shares, plus 41.77 on the post-split one; 33 × 42 = 1386
+      expect(p.realizedPnl).toBe(35.93 + 35.39);
       expect(p.contributions).toBe(0);
       expect(p.unknownBasisProceeds).toBe(0);
       expect(p.unknownBasisSymbols).toEqual([]);
       expect(p.openPositions).toEqual([]);
       expect(p.trades.closed).toBe(1);
-      expect(p.closedTrades[0]).toMatchObject({ symbol: 'SOXS', quantity: 32, opened: '2026-03-01', entry: 40.88, exit: 42, pnl: 35.7 });
-      expect(p.byMonth).toEqual([{ month: '2026-03', realized: 71.09, income: 0, fees: 0, closedTrades: 1 }]);
+      expect(p.closedTrades[0]).toMatchObject({ symbol: 'SOXS', quantity: 33, opened: '2026-03-01', entry: 40.91, exit: 42, pnl: 35.93 });
+      expect(p.byMonth).toEqual([{ month: '2026-03', realized: 71.32, income: 0, fees: 0, closedTrades: 1 }]);
     });
 
     it('a reverse split whose legs share the symbol scales every lot and keeps its date', () => {

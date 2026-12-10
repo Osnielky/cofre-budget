@@ -46,6 +46,18 @@ beforeEach(async () => {
 });
 
 describe('InvestmentsService.performance', () => {
+  it('moves a Plaid-posted trade back to its trade date (T+1), so a month-end close counts in the month it was made', async () => {
+    const tx = ds.getRepository(Transaction);
+    const acct = await ds.getRepository(BankAccount).save(ds.getRepository(BankAccount).create({ userId: 'u1', bankName: 'Charles Schwab', accountName: 'Posted', accountType: 'investment', balance: 0, provider: 'plaid' } as Partial<BankAccount>));
+    await tx.save(tx.create({ userId: 'u1', bankAccountId: acct.id, source: 'plaid', name: 'BUY SOXL', amount: -200, date: '2026-11-25', plaidCategory: ['buy', 'buy'], symbol: 'SOXL', quantity: 10, price: 20 }));
+    await tx.save(tx.create({ userId: 'u1', bankAccountId: acct.id, source: 'plaid', name: 'SELL SOXL', amount: 250, date: '2026-12-01', plaidCategory: ['sell', 'sell'], symbol: 'SOXL', quantity: -10, price: 25 }));
+    // a dividend posts on the day it is paid — never shifted
+    await tx.save(tx.create({ userId: 'u1', bankAccountId: acct.id, source: 'plaid', name: 'DIVIDEND', amount: 5, date: '2026-12-01', plaidCategory: ['cash', 'dividend'], symbol: 'SOXL' }));
+    const p = await service.performance('u1', acct.id);
+    expect(p.byMonth).toEqual([{ month: '2026-11', realized: 50, income: 0, fees: 0, closedTrades: 1 }, { month: '2026-12', realized: 0, income: 5, fees: 0, closedTrades: 0 }]);
+    expect(p.closedTrades[0]).toMatchObject({ date: '2026-11-30', opened: '2026-11-24' });
+  });
+
   it('reads the structured columns off the account rows and names the account', async () => {
     const p = await service.performance('u1', schwab.id);
     expect(p.account).toEqual({ id: schwab.id, bankName: 'Charles Schwab', accountName: 'Individual', accountType: 'investment' });
