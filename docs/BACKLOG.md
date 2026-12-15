@@ -22,6 +22,18 @@ plus extras: bank accounts, Plaid, CSV import, projects, debts) are not listed.
   5. Affiliate links — disclosed apply links on winning cards only (ranking never
      sees commission), click tracking, network feed import.
 
+  **Card documents & terms shipped 2026-12-15** (stage one of a two-stage cut
+  of phases 2–4, Pro / Elite): upload a card's welcome kit / agreement / notice,
+  Claude reads it once in the background (3 Ask Cofre messages, 10 an hour),
+  the owner confirms the terms onto the card, Ask Cofre gets best-card /
+  deadlines / cost / read-document tools, the Cards page shows terms, the
+  choice category and the stored files. Spec:
+  [docs/superpowers/specs/2026-12-15-card-documents-design.md](superpowers/specs/2026-12-15-card-documents-design.md).
+  **Stage two** (own plan): the card catalog (`card_products`, seeded popular
+  cards with their public terms) so the advisor can say *replace* / *add* —
+  "a Citi Custom Cash would earn $140 more a year on your dining" — with the
+  same math (`cards/math`) run over catalog terms instead of the owner's.
+
   Shipped early from phase 3 (2026-10-16): Ask Cofre `get_credit_cards` tool and
   per-account transactions, so it can compare cards on APR, interest cost,
   utilization and spend per card. It still can't compare rewards — that needs the
@@ -342,6 +354,35 @@ engine fix for sells with no purchase in the history.
   figure; a month bucket would let the notice say how much fell in the period.
 - **Move the followed account from Settings → Bank Accounts** too (today only
   from the project's account header).
+
+## Card documents follow-ups (2026-12-15)
+
+- **Reward category map editor.** `rewardCategoryOf` is a name match on the
+  default categories (API `cards/math/reward-categories.ts`, web copy
+  `lib/cards/reward-categories.ts` — keep both in step). A per-user
+  `reward_category_map` (budget category → reward category) in Settings →
+  Categories would make "Costco" or a renamed category land on the right tier.
+- **PDF parsing off the main thread.** `pdf-parse` runs in the API process under
+  a 20 s timeout; a crafted PDF can still burn that long on the event loop.
+  Move it to a `worker_threads` worker (or a Cloud Run job) if a hostile upload
+  ever shows up in the slow-request log.
+- **Charging on a model outage.** A `model_error` read (Anthropic down, bad key)
+  still charges 3 units, as the spec says (one row per attempt). If outages
+  ever hit real users, refund the row on `model_error` only — not on parse
+  errors, which are the model's answer.
+- **Intro-rate aware interest.** The Facts row and the pay-first tip estimate
+  monthly interest from the go-to purchase APR while a 0% intro is running
+  (the promo shows beside it). `aprOf(card, 'special')` with `promoAprEndsOn`
+  is enough to use 0% until the date.
+- **HEIC photos.** iPhones shoot HEIC; the upload accepts PDF / JPEG / PNG.
+  Convert in the browser (`heic2any`) or on the API before a user hits it.
+- **Attach in chat.** "Here's my new card's letter" inside Ask Cofre, routed to
+  the same upload + confirm path, with the proposal card as the confirm step.
+- **Full-text search over the text layer** (`card_documents.text`) so "what did
+  the agreement say about late fees" reads the exact clause, not the digest.
+- **Plan gating of the stored files on downgrade.** A Pro user who moves to
+  Basic keeps the rows but the Pro+ guard hides them; decide whether Basic can
+  still open / delete (read-only access is the kinder default).
 
 ## Ask Cofre advisor follow-ups (2026-11-05)
 

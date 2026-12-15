@@ -32,7 +32,9 @@ export default function PrivacyPolicyPage() {
         Ask Cofre, your question and the data it looks up to answer it (transactions, categories, budgets, accounts,
         debts and your net-worth goal) are sent to Anthropic, which provides the Claude model that writes the reply.
         Your conversations are saved in your Cofre account so you can return to them. Ask Cofre can only propose
-        changes, which you must confirm; it cannot move money.</p>
+        changes, which you must confirm; it cannot move money. Card documents you upload on the Cards page are
+        stored in your account, sent to Anthropic once to read the card's terms, and never used for anything else;
+        you can delete them at any time.</p>
       <p><strong style={{ color: 'var(--color-text-primary)' }}>Payments (Stripe)</strong> — if you subscribe to a
         paid plan, Stripe processes the payment. Your card details go directly to Stripe; Cofre never sees or stores
         your card number. We keep your Stripe customer id and subscription status.</p>

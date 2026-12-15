@@ -1,6 +1,6 @@
 # Card documents — design (stage one of "the advisor knows my cards")
 
-Date: 2026-12-15. Status: approved by the owner 2026-12-15 (plan gating and demo seed decided in review).
+Date: 2026-12-15. Status: shipped 2026-12-15 (stage one; plan `docs/superpowers/plans/2026-12-15-card-documents.md`). Plan gating and demo seed decided in review.
 
 ## Intent and why
 
