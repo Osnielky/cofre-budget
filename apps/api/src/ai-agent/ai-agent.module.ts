@@ -5,6 +5,7 @@ import { AiMessage } from './ai-message.entity';
 import { AiPendingAction } from './ai-pending-action.entity';
 import { AiUsageEvent } from './ai-usage-event.entity';
 import { AiConversationsService } from './ai-conversations.service';
+import { AiUsageModule } from './ai-usage.module';
 import { AiConversationsController } from './ai-conversations.controller';
 import { Transaction } from '../transactions/transaction.entity';
 import { TransactionsModule } from '../transactions/transactions.module';
@@ -28,7 +29,7 @@ import { AiChatController } from './ai-chat.controller';
 @Module({
   imports: [
     TypeOrmModule.forFeature([AiConversation, AiMessage, AiPendingAction, AiUsageEvent, Transaction, Category, Project, Debt]),
-    TransactionsModule, CategoriesModule, BudgetsModule, NetWorthGoalModule, BankAccountsModule, DebtsModule, CardsModule, ProjectsModule,
+    TransactionsModule, CategoriesModule, BudgetsModule, NetWorthGoalModule, BankAccountsModule, DebtsModule, CardsModule, ProjectsModule, AiUsageModule,
   ],
   providers: [AiConversationsService, AiReadToolsService, AiProposeToolsService, AiActionsService, AiChatService],
   controllers: [AiConversationsController, AiActionsController, AiChatController],

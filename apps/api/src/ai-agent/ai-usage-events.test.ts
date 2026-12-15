@@ -2,14 +2,14 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { DataSource } from 'typeorm';
 import { User } from '../users/user.entity';
 import { AiUsageEvent } from './ai-usage-event.entity';
-import { AiConversationsService } from './ai-conversations.service';
+import { AiUsageService } from './ai-usage.service';
 import { EXTRACTION_UNITS } from './ai-usage';
 
 /* ai_conversations has a timestamptz column sqlite cannot build, so the message
    count is stubbed and only the usage-event side runs against a real table. */
 describe('Ask Cofre usage events', () => {
   let ds: DataSource;
-  let service: AiConversationsService;
+  let service: AiUsageService;
   let userId: string;
 
   beforeEach(async () => {
@@ -20,7 +20,7 @@ describe('Ask Cofre usage events', () => {
     await ds.initialize();
     const user = await ds.getRepository(User).save(ds.getRepository(User).create({ email: 'u@example.com', name: 'U', plan: 'pro' } as any));
     userId = (user as any).id;
-    service = new AiConversationsService({} as any, {} as any, {} as any, ds.getRepository(AiUsageEvent));
+    service = new AiUsageService({} as any, ds.getRepository(AiUsageEvent));
     (service as any).countUserMessagesSince = async () => 2;
   });
 
@@ -38,5 +38,12 @@ describe('Ask Cofre usage events', () => {
     await service.recordUsage((other as any).id, 'card_extraction', 3);
     expect(await service.countUsageSince(userId, new Date(Date.now() - 60_000))).toBe(2);
     expect(await service.unitsSince(userId, 'card_extraction', new Date(Date.now() - 60_000))).toBe(0);
+  });
+
+  it('counts the events of one kind in the window', async () => {
+    await service.recordUsage(userId, 'card_extraction', 3);
+    await service.recordUsage(userId, 'card_extraction', 3);
+    await service.recordUsage(userId, 'other', 1);
+    expect(await service.countEventsSince(userId, 'card_extraction', new Date(Date.now() - 60_000))).toBe(2);
   });
 });

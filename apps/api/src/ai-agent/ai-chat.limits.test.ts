@@ -5,13 +5,13 @@ import { AiChatController } from './ai-chat.controller';
 /** Minimal stand-ins: a conversations store that reports `sent` messages in the window, a chat that replies "ok". */
 function setup(sent: number) {
   const appended: string[] = [];
+  const usage = { countUsageSince: async () => sent + appended.length };
   const conversations = {
-    countUsageSince: async () => sent + appended.length,
     appendUserMessage: async (_id: string, _u: string, text: string) => { appended.push(text); },
     appendAssistantMessage: async (_id: string, text: string) => ({ id: 'm1', role: 'assistant', text }),
   };
   const chat = { sendMessage: async () => ({ text: 'ok', widget: null }) };
-  const controller = new AiChatController(chat as any, conversations as any);
+  const controller = new AiChatController(chat as any, conversations as any, usage as any);
   const written: string[] = [];
   const res = { writeHead: () => undefined, write: (s: string) => { written.push(s); }, end: () => undefined };
   const send = (plan: string) => controller.sendMessage('c1', { user: { id: 'u1', plan } }, { content: 'hi' }, res as any);

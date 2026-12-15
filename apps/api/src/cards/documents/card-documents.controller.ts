@@ -8,6 +8,7 @@ import { PlanGuard } from '../../auth/guards/plan.guard';
 import { RequiresPlan } from '../../auth/decorators/require-plan.decorator';
 import { BlockedInDemo } from '../../common/demo/blocked-in-demo.decorator';
 import { CardDocumentsService, UploadedFile as StoredUpload } from './card-documents.service';
+import { CardExtractionService } from './card-extraction.service';
 import { ACCEPTED_MIMES, MAX_PDF_BYTES, UNSUPPORTED_TYPE_MESSAGE } from './file-checks';
 
 /* Card documents are Pro+ (the extraction behind them is metered AI). The demo
@@ -16,7 +17,7 @@ import { ACCEPTED_MIMES, MAX_PDF_BYTES, UNSUPPORTED_TYPE_MESSAGE } from './file-
 @RequiresPlan('pro', 'elite')
 @Controller('cards/:accountId/documents')
 export class CardDocumentsController {
-  constructor(private service: CardDocumentsService) {}
+  constructor(private service: CardDocumentsService, private extraction: CardExtractionService) {}
 
   @Get()
   list(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any) {
@@ -32,8 +33,19 @@ export class CardDocumentsController {
       else cb(Object.assign(new Error(UNSUPPORTED_TYPE_MESSAGE), { status: 400 }) as any, false);
     },
   }))
-  upload(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any, @UploadedFile() file?: StoredUpload) {
-    return this.service.store(req.user.id, accountId, file ?? { originalname: '', mimetype: '', size: 0, buffer: Buffer.alloc(0) });
+  async upload(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any, @UploadedFile() file?: StoredUpload) {
+    /* The allowance is checked before the bytes are kept, so a blocked upload leaves no
+       document behind that reads as "nothing extracted" for no visible reason. */
+    await this.extraction.assertCanStart(req.user);
+    const doc = await this.service.store(req.user.id, accountId, file ?? { originalname: '', mimetype: '', size: 0, buffer: Buffer.alloc(0) });
+    return this.extraction.start(req.user, doc.id);
+  }
+
+  /** Read (or re-read) a stored document; the answer is the pending view to poll. */
+  @Post(':id/extract')
+  @BlockedInDemo()
+  extract(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    return this.extraction.start(req.user, id);
   }
 
   @Get(':id')

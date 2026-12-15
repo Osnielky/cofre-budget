@@ -3,7 +3,7 @@ import { User } from '../users/user.entity';
 
 /* Ask Cofre spend that is not a chat message — a card-document extraction costs
    EXTRACTION_UNITS. Both allowance counters add `units` to the user-message count
-   (AiConversationsService.countUsageSince). */
+   (AiUsageService.countUsageSince). */
 @Entity('ai_usage_events')
 @Index(['userId', 'createdAt'])
 export class AiUsageEvent {

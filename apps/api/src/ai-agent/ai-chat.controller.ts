@@ -5,6 +5,7 @@ import { PlanGuard } from '../auth/guards/plan.guard';
 import { RequiresPlan } from '../auth/decorators/require-plan.decorator';
 import { AiChatService } from './ai-chat.service';
 import { AiConversationsService } from './ai-conversations.service';
+import { AiUsageService } from './ai-usage.service';
 import { messageUsage, usageWindowStart } from './ai-usage';
 
 @UseGuards(JwtAuthGuard, PlanGuard)
@@ -14,13 +15,14 @@ export class AiChatController {
   constructor(
     private chat: AiChatService,
     private conversations: AiConversationsService,
+    private usageService: AiUsageService,
   ) {}
 
   /** Messages used in the plan's current window (UTC day for Pro, UTC month for Elite). */
   private async usage(req: any) {
     const now = new Date();
     const isDemo = !!req.user.isDemo;
-    const used = await this.conversations.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
+    const used = await this.usageService.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
     return messageUsage(req.user.plan, used, now, isDemo);
   }
 

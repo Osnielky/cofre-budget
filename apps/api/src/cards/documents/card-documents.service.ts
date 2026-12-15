@@ -13,6 +13,8 @@ export type UploadedFile = { originalname: string; mimetype: string; size: numbe
 export const PENDING_TIMEOUT_MS = 10 * 60_000;
 /* Text layer kept for the extractor: enough for a 60-page kit, never unbounded. */
 const MAX_TEXT_CHARS = 200_000;
+/* A crafted PDF must not hold the request forever; parsing past this is refused. */
+const PDF_PARSE_TIMEOUT_MS = 20_000;
 const MIN_TEXT_CHARS = 200;
 
 @Injectable()
@@ -73,7 +75,10 @@ export class CardDocumentsService {
       /* A fresh Uint8Array, never the Buffer itself: pdf.js reads the underlying ArrayBuffer
        * from offset 0, and a Node Buffer is often a slice of a shared pool (multer's small
        * uploads, Buffer.from of a short string), which made every xref offset wrong. */
-      const parsed = await pdfParse(new Uint8Array(buffer) as unknown as Buffer, { max: MAX_PDF_PAGES + 1 });
+      const parsed = await withTimeout(
+        pdfParse(new Uint8Array(buffer) as unknown as Buffer, { max: MAX_PDF_PAGES + 1 }),
+        PDF_PARSE_TIMEOUT_MS,
+      );
       const text = (parsed.text || '').replace(/\u0000/g, '').trim();
       return {
         pageCount: parsed.numpages,
@@ -159,6 +164,13 @@ export class CardDocumentsService {
       hasText: !!row.textLayer,
     };
   }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('pdf parse timeout')), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
 }
 
 function toIso(d: Date | string): string {

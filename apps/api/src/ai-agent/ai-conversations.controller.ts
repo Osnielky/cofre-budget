@@ -3,13 +3,14 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PlanGuard } from '../auth/guards/plan.guard';
 import { RequiresPlan } from '../auth/decorators/require-plan.decorator';
 import { AiConversationsService } from './ai-conversations.service';
+import { AiUsageService } from './ai-usage.service';
 import { messageUsage, usageWindowStart } from './ai-usage';
 
 @UseGuards(JwtAuthGuard, PlanGuard)
 @RequiresPlan('pro', 'elite')
 @Controller('ai/conversations')
 export class AiConversationsController {
-  constructor(private service: AiConversationsService) {}
+  constructor(private service: AiConversationsService, private usageService: AiUsageService) {}
 
   @Post()
   create(@Request() req: any) {
@@ -21,7 +22,7 @@ export class AiConversationsController {
   async usage(@Request() req: any) {
     const now = new Date();
     const isDemo = !!req.user.isDemo;
-    const used = await this.service.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
+    const used = await this.usageService.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
     return messageUsage(req.user.plan, used, now, isDemo);
   }
 
