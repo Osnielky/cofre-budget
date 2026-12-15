@@ -130,7 +130,8 @@ export function strategyTips(
   }
 
   if (spendByCategory && withTerms.length > 0) {
-    const top = (Object.entries(spendByCategory) as [RewardCategory, number][]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0];
+    /* The catch-all bucket is skipped: "use this card for everything else" names no decision. */
+    const top = (Object.entries(spendByCategory) as [RewardCategory, number][]).filter(([k, v]) => k !== 'other' && v > 0).sort((a, b) => b[1] - a[1])[0];
     if (top) {
       const [category] = top;
       const ranked = withTerms

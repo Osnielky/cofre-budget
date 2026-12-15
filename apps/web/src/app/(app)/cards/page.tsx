@@ -3,6 +3,7 @@
 import PageHeader from '@/components/PageHeader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PlaidLauncher from '@/components/PlaidLauncher';
+import { useUser } from '@/components/UserProvider';
 import TotalUtilization from './components/TotalUtilization';
 import StatTiles from './components/StatTiles';
 import CardDeck from './components/CardDeck';
@@ -23,6 +24,7 @@ function localToday(): string {
 }
 
 export default function CardsPage() {
+  const { user } = useUser();
   const [cards, setCards] = useState<CardView[]>([]);
   const [debit, setDebit] = useState<DebitView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,6 +101,7 @@ export default function CardsPage() {
 
 
   const today = localToday();
+  const replaceCard = useCallback((updated: CardView) => setCards((prev) => prev.map((c) => (c.accountId === updated.accountId ? updated : c))), []);
   const deck = useMemo(() => buildDeck(cards, debit), [cards, debit]);
   const index = selectionIndex(deck, selectedId);
   const selected = deck[index] ?? null;
@@ -138,7 +141,7 @@ export default function CardsPage() {
                 <CardDeck deck={deck} index={index} onSelect={select} />
               </div>
               {selected && (
-                <SelectedCardPanel entry={selected} direction={direction} onEdit={setEditing} onEnable={enable} />
+                <SelectedCardPanel entry={selected} direction={direction} today={today} plan={user?.plan} onEdit={setEditing} onEnable={enable} onCardChanged={replaceCard} />
               )}
               {cards.length > 0 && (
                 <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
@@ -164,7 +167,7 @@ export default function CardsPage() {
 
         {linkToken && <PlaidLauncher token={linkToken} onSuccess={onSuccess} onExit={clearHandoff} />}
         <CardDetailDrawer card={editing} onClose={() => setEditing(null)}
-          onSaved={(updated) => setCards((prev) => prev.map((c) => (c.accountId === updated.accountId ? updated : c)))} />
+          onSaved={replaceCard} />
       </main>
     </div>
   );

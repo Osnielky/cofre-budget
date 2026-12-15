@@ -101,6 +101,11 @@ describe('strategyTips with terms', () => {
     expect(best?.detail).toBe('2% back — your other cards earn 2%.');
     expect(strategyTips([cash, grocery2], '2026-10-16').some((t) => t.kind === 'best_card')).toBe(false);
   });
+  it('best_card skips the catch-all category — "use this card for everything else" helps nobody', () => {
+    const tips = strategyTips([cash, grocery2], '2026-10-16', { other: 5000, groceries: 100 });
+    expect(tips.find((t) => t.kind === 'best_card')?.title).toBe('Use Cash Rewards for groceries');
+    expect(strategyTips([cash, grocery2], '2026-10-16', { other: 5000 }).some((t) => t.kind === 'best_card')).toBe(false);
+  });
   it('cap_room appears under $500 of room', () => {
     const tips = strategyTips([cash], '2026-10-16', { groceries: 900, gas: 300 }, { a: [1900, 200] });
     const room = tips.find((t) => t.kind === 'cap_room');

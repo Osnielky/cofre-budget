@@ -15,7 +15,7 @@ import { NO_DOCUMENTS, type CardDocumentsSummary, type CardTermsInput, type Card
 import { CardTerms } from './documents/card-terms.entity';
 import { CardDocumentsService } from './documents/card-documents.service';
 import { applyTermsToDetails } from './documents/terms-merge';
-import { termsView } from './documents/card-terms.service';
+import { termsView } from './documents/terms-view';
 
 export interface PlaidCardReport {
   plaidAccountId: string;

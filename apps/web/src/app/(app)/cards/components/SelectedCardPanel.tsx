@@ -16,12 +16,20 @@ import { Money, MoneyGroup, Percent } from '@/components/motion/Money';
 import { springs, durations, slideVariants, fadeUp } from '@/lib/motion/tokens';
 import { PANEL, MUTED } from './panel';
 import RecentActivity from './RecentActivity';
+import TermsBlock from './TermsBlock';
+
+type Plan = 'free' | 'pro' | 'elite' | undefined;
 
 interface Props {
   entry: DeckEntry;
   direction: 1 | -1;
+  today: string;
+  /** The viewer's plan: card documents and terms are Pro+; Basic sees the upgrade note. */
+  plan: Plan;
   onEdit: (card: CardView) => void;
   onEnable: (card: CardView) => void;
+  /** A terms / document action returned a fresh card view. */
+  onCardChanged: (card: CardView) => void;
 }
 
 function Pill({ children, tone }: { children: React.ReactNode; tone: 'neutral' | 'rose' | 'green' }) {
@@ -71,7 +79,9 @@ function Header({ entry }: { entry: DeckEntry }) {
   );
 }
 
-function CreditDetail({ card, reduce, onEdit, onEnable }: { card: CardView; reduce: boolean; onEdit: () => void; onEnable: () => void }) {
+function CreditDetail({ card, reduce, today, plan, onEdit, onEnable, onCardChanged }: {
+  card: CardView; reduce: boolean; today: string; plan: Plan; onEdit: () => void; onEnable: () => void; onCardChanged: (card: CardView) => void;
+}) {
   const ratio = utilization(card.balance, card.creditLimit);
   const color = ratio === null ? 'var(--color-text-muted)' : LEVEL_COLOR[utilizationLevel(ratio)];
   const available = card.creditLimit !== null ? Math.max(card.creditLimit - card.balance, 0) : null;
@@ -80,7 +90,7 @@ function CreditDetail({ card, reduce, onEdit, onEnable }: { card: CardView; redu
   const cashAdvance = aprOf(card, 'cash_advance');
   const transfer = aprOf(card, 'balance_transfer');
   const monthlyInterest = purchase !== null && card.balance > 0 ? Math.round((card.balance * purchase) / 12) / 100 : null;
-  const notice = cardNotice(card);
+  const notice = cardNotice(card, today, { termsAvailable: plan === 'pro' || plan === 'elite' });
   const primary =
     notice?.kind === 'enable' ? { label: 'Enable card details', onClick: onEnable }
     : notice?.kind === 'add_details' ? { label: 'Add details', onClick: onEdit }
@@ -143,6 +153,8 @@ function CreditDetail({ card, reduce, onEdit, onEnable }: { card: CardView; redu
         </p>
       )}
 
+      <TermsBlock card={card} plan={plan} today={today} onCardChanged={onCardChanged} />
+
       <div className="flex gap-2">
         {primary && (
           <motion.button type="button" whileTap={{ scale: 0.97 }} onClick={primary.onClick}
@@ -187,7 +199,7 @@ function DebitDetail({ account, reduce }: { account: DebitView; reduce: boolean 
   );
 }
 
-export default function SelectedCardPanel({ entry, direction, onEdit, onEnable }: Props) {
+export default function SelectedCardPanel({ entry, direction, today, plan, onEdit, onEnable, onCardChanged }: Props) {
   const reduce = !!useReducedMotion();
   const [activityOpen, setActivityOpen] = useState(false);
   const v = slideVariants(direction, reduce);
@@ -199,7 +211,7 @@ export default function SelectedCardPanel({ entry, direction, onEdit, onEnable }
           className="flex flex-col gap-4">
           <Header entry={entry} />
           {entry.kind === 'credit'
-            ? <CreditDetail card={entry.card} reduce={reduce} onEdit={() => onEdit(entry.card)} onEnable={() => onEnable(entry.card)} />
+            ? <CreditDetail card={entry.card} reduce={reduce} today={today} plan={plan} onEdit={() => onEdit(entry.card)} onEnable={() => onEnable(entry.card)} onCardChanged={onCardChanged} />
             : <DebitDetail account={entry.account} reduce={reduce} />}
           <RecentActivity accountId={entry.id} open={activityOpen} onToggle={() => setActivityOpen((o) => !o)} />
         </motion.div>

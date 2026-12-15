@@ -9,6 +9,7 @@ import { CardDocumentsService } from './card-documents.service';
 import { CardTerms } from './card-terms.entity';
 import type { CardTermsInput, CardTermsView, CreditScoreTerm } from './document-types';
 import { mergeTerms, presentFields, scoreBand } from './terms-merge';
+import { termsView } from './terms-view';
 import { validateChoiceCategory, validateConfirmBody, validateTermsInput } from './terms-validation';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -117,23 +118,4 @@ export class CardTermsService {
 
 function latest(...dates: (string | null)[]): string | null {
   return dates.reduce<string | null>((best, d) => (d && (!best || d > best) ? d : best), null);
-}
-
-export function termsView(row: CardTerms): CardTermsView {
-  return {
-    productName: row.productName ?? null,
-    network: row.network ?? null,
-    creditLine: num(row.creditLine),
-    cashCreditLine: num(row.cashCreditLine),
-    rates: row.rates ?? [],
-    fees: row.fees ?? [],
-    rewards: row.rewards ?? null,
-    benefits: row.benefits ?? [],
-    gracePeriodDays: row.gracePeriodDays ?? null,
-    termsAsOf: row.termsAsOf ?? null,
-    choiceCategory: row.choiceCategory ?? null,
-    sourceDocumentIds: row.sourceDocumentIds ?? [],
-    manualFields: row.manualFields ?? [],
-    updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date(row.updatedAt).toISOString(),
-  };
 }

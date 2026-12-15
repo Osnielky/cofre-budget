@@ -1,7 +1,12 @@
 'use client';
 
+import { useMemo } from 'react';
 import type { CardView } from '@/lib/cards/types';
+import type { Transaction } from '@/lib/dashboard/types';
 import { strategyTips, type StrategyTip } from '@/lib/cards/overview';
+import { spendByRewardCategory } from '@/lib/cards/reward-categories';
+import { useApi } from '@/hooks/useApi';
+import { transactionsKey, yearRange } from '@/lib/dashboard/keys';
 import { PANEL, MUTED } from './panel';
 
 const TONE: Record<StrategyTip['tone'], string> = {
@@ -10,17 +15,24 @@ const TONE: Record<StrategyTip['tone'], string> = {
   info: 'var(--color-sky)',
 };
 
-const ASK = 'Look at my credit cards: which should I pay first, how much interest am I paying, and is my utilization healthy?';
+const ASK = 'Look at my credit cards: which should I pay first, how much interest am I paying, which card should I use for my biggest spending, and is my utilization healthy?';
+const NO_TX: Transaction[] = [];
 
 /* Tips computed from the user's real card data — no AI call when the page loads. */
 export default function StrategyPanel({ cards, today }: { cards: CardView[]; today: string }) {
-  const tips = strategyTips(cards, today);
+  /* The year's rows are the same cached list the dashboard reads; from them, this year's
+     money out per reward category tells the best-card tip which card to name. */
+  const { from, to } = yearRange();
+  const hasTerms = cards.some((c) => c.terms);
+  const year = useApi<Transaction[]>(hasTerms ? transactionsKey(from, to) : null, NO_TX);
+  const spend = useMemo(() => (hasTerms ? spendByRewardCategory(year.data) : undefined), [hasTerms, year.data]);
+  const tips = strategyTips(cards, today, spend);
   return (
     <section className="rounded-2xl p-5 flex flex-col gap-4 min-w-0" style={PANEL}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="font-semibold">Payment strategy</h2>
-          <p className="text-xs" style={MUTED}>From your card balances, APRs and due dates</p>
+          <p className="text-xs" style={MUTED}>{hasTerms ? 'From your card balances, APRs, due dates, rewards and deadlines' : 'From your card balances, APRs and due dates'}</p>
         </div>
         <a href={`/ask-cofre?q=${encodeURIComponent(ASK)}`}
           className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-(--color-elevated)"
