@@ -6,7 +6,7 @@ import { AiChatController } from './ai-chat.controller';
 function setup(sent: number) {
   const appended: string[] = [];
   const conversations = {
-    countUserMessagesSince: async () => sent + appended.length,
+    countUsageSince: async () => sent + appended.length,
     appendUserMessage: async (_id: string, _u: string, text: string) => { appended.push(text); },
     appendAssistantMessage: async (_id: string, text: string) => ({ id: 'm1', role: 'assistant', text }),
   };

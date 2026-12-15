@@ -21,7 +21,7 @@ export class AiConversationsController {
   async usage(@Request() req: any) {
     const now = new Date();
     const isDemo = !!req.user.isDemo;
-    const used = await this.service.countUserMessagesSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
+    const used = await this.service.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
     return messageUsage(req.user.plan, used, now, isDemo);
   }
 

@@ -1,10 +1,11 @@
 import { BOOT_SWEEP_DELAY_MS } from '../common/boot-sweep';
 import { Injectable, NotFoundException, ForbiddenException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, LessThan, Repository } from 'typeorm';
+import { In, IsNull, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
 import { AiConversation } from './ai-conversation.entity';
 import { AiMessage, AiMessageWidget } from './ai-message.entity';
 import { AiPendingAction } from './ai-pending-action.entity';
+import { AiUsageEvent } from './ai-usage-event.entity';
 
 const TITLE_MAX_LEN = 60;
 
@@ -14,6 +15,7 @@ export class AiConversationsService implements OnModuleInit {
     @InjectRepository(AiConversation) private conversations: Repository<AiConversation>,
     @InjectRepository(AiMessage) private messages: Repository<AiMessage>,
     @InjectRepository(AiPendingAction) private actions: Repository<AiPendingAction>,
+    @InjectRepository(AiUsageEvent) private usageEvents: Repository<AiUsageEvent>,
   ) {}
 
   /** Deferred so a cold start answers its first request before purging old soft-deletes. */
@@ -129,5 +131,23 @@ export class AiConversationsService implements OnModuleInit {
       .andWhere("m.role = 'user'")
       .andWhere('m."createdAt" >= :since', { since })
       .getCount();
+  }
+
+  /** Everything that counts against the allowance in the window: user messages plus
+   *  the units of non-chat spend (card-document extractions). Both usage counters
+   *  (the chat controller and the usage endpoint) read this one. */
+  async countUsageSince(userId: string, since: Date): Promise<number> {
+    const [messages, units] = await Promise.all([this.countUserMessagesSince(userId, since), this.unitsSince(userId, null, since)]);
+    return messages + units;
+  }
+
+  /** Units of one kind (or every kind when null) recorded since `since`. */
+  async unitsSince(userId: string, kind: string | null, since: Date): Promise<number> {
+    const rows = await this.usageEvents.find({ where: { userId, createdAt: MoreThanOrEqual(since), ...(kind ? { kind } : {}) }, select: ['units'] });
+    return rows.reduce((sum, r) => sum + r.units, 0);
+  }
+
+  async recordUsage(userId: string, kind: string, units: number): Promise<void> {
+    await this.usageEvents.save(this.usageEvents.create({ userId, kind, units }));
   }
 }

@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiConversation } from './ai-conversation.entity';
 import { AiMessage } from './ai-message.entity';
 import { AiPendingAction } from './ai-pending-action.entity';
+import { AiUsageEvent } from './ai-usage-event.entity';
 import { AiConversationsService } from './ai-conversations.service';
 import { AiConversationsController } from './ai-conversations.controller';
 import { Transaction } from '../transactions/transaction.entity';
@@ -26,7 +27,7 @@ import { AiChatController } from './ai-chat.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AiConversation, AiMessage, AiPendingAction, Transaction, Category, Project, Debt]),
+    TypeOrmModule.forFeature([AiConversation, AiMessage, AiPendingAction, AiUsageEvent, Transaction, Category, Project, Debt]),
     TransactionsModule, CategoriesModule, BudgetsModule, NetWorthGoalModule, BankAccountsModule, DebtsModule, CardsModule, ProjectsModule,
   ],
   providers: [AiConversationsService, AiReadToolsService, AiProposeToolsService, AiActionsService, AiChatService],

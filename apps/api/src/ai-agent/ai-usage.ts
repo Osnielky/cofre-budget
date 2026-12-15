@@ -5,6 +5,11 @@
  *  plan the sandbox user carries, so strangers can't run up the Anthropic bill. */
 export type UsagePeriod = 'day' | 'month';
 
+/** What one card-document extraction costs against the allowance (a 30-page scan
+ *  is roughly ten chat turns of input; three units keeps it honest without making
+ *  a welcome kit unaffordable on Pro). */
+export const EXTRACTION_UNITS = 3;
+
 interface MessageLimit {
   limit: number;
   period: UsagePeriod;

@@ -20,7 +20,7 @@ export class AiChatController {
   private async usage(req: any) {
     const now = new Date();
     const isDemo = !!req.user.isDemo;
-    const used = await this.conversations.countUserMessagesSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
+    const used = await this.conversations.countUsageSince(req.user.id, usageWindowStart(req.user.plan, now, isDemo));
     return messageUsage(req.user.plan, used, now, isDemo);
   }
 
