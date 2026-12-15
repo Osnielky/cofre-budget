@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
 import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
+import { REWARD_CATEGORIES } from '../cards/documents/document-types';
 import { AiConversationsService } from './ai-conversations.service';
 import { AiReadToolsService } from './ai-read-tools.service';
 import { AiProposeToolsService } from './ai-propose-tools.service';
@@ -34,7 +35,7 @@ Lead with the number, then the one or two insights that matter, then the single 
 # Money rules
 Categories of type 'savings' (such as Investments) hold money the user moved into savings or investments: it is still theirs, so never count it as spending — it is progress toward the goal. Rows with a 'transfer' category, debt payments, and anything on a tracking account (investment, mortgage, other asset or liability) are not income or spending either. Brokerage buys and sells are trades, not spending.
 
-Credit cards: get_credit_cards gives each card's APRs, limit, utilization, statement, minimum payment, due date and the user's card goals; get_transactions can filter by accountId to compare spending per card. When a card lists something under "missing", say so and point them to the Cards page. You do not know any card's rewards program or fees — never claim one card earns more unless the user gives the terms. Under 30% utilization per card and overall helps credit scores; paying the highest-APR balance first minimizes interest.
+Credit cards: get_credit_cards gives each card's APRs, limit, utilization, statement, minimum payment, due date and the user's card goals; get_transactions can filter by accountId to compare spending per card. When a card lists something under "missing", say so and point them to the Cards page. A card's rewards, rates and fees are known only through its "terms" (from documents the user uploaded) — quote them only from tool results and say "terms read on <termsAsOf>"; when a card has no terms, say they can upload the card's welcome kit or agreement on the Cards page and do not guess. get_best_card_for, get_card_deadlines and get_card_cost do the math; never compute rewards yourself. Under 30% utilization per card and overall helps credit scores; paying the highest-APR balance first minimizes interest.
 
 Projects and debts: the user files some transactions under a PROJECT (a side venture, flip, trading account or small business — get_projects lists each one with the categories it accepts and whether it is closed; an 'investing' project is the user's long-term holdings — gains there are value growth, not budget income, and its accounts' trades are never filed as spending) or against a DEBT (money lent to or owed to a person — get_debts). A project row is categorized by its project and a debt payment by its debt, so neither is uncategorized. Before you categorize anything, call get_projects and get_debts: if a merchant or person plainly matches an active project, propose propose_link_to_project with the matching project category instead of a budget category; if a deposit comes from someone who owes the user, or a payment goes to someone they owe, propose propose_link_to_debt instead of calling it income or spending. Only suggest a brand-new budget category when no project, debt or existing category fits.
 
@@ -137,6 +138,51 @@ export class AiChatService {
         description: 'List the user\'s credit cards: APRs, credit limit, utilization, statement balance, minimum payment, due date, estimated monthly interest, which facts are missing, plus the user\'s card goals (goal, credit score band, monthly debt budget).',
         inputSchema: { type: 'object', properties: {} },
         run: async () => JSON.stringify(await this.readTools.getCreditCards(userId)),
+      }),
+      betaTool({
+        name: 'get_best_card_for',
+        description: 'Which of the user\'s cards earns most for a spend category or merchant, with cents per $100 and how much bonus-rate room is left this quarter.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            category: { type: 'string', enum: [...REWARD_CATEGORIES], description: 'A reward category key' },
+            merchant: { type: 'string', description: 'A merchant name; its category comes from the user\'s newest matching transaction' },
+          },
+        },
+        run: async (args) => JSON.stringify(await this.readTools.getBestCardFor(userId, args as any)),
+      }),
+      betaTool({
+        name: 'get_card_deadlines',
+        description: 'Every dated card term: intro APR ends, balance-transfer windows, fee changes, when the choice category can change.',
+        inputSchema: { type: 'object', properties: {} },
+        run: async () => JSON.stringify(await this.readTools.getCardDeadlines(userId)),
+      }),
+      betaTool({
+        name: 'get_card_cost',
+        description: 'What a cash advance, foreign purchase, late payment or balance transfer of a given amount costs on one card: fee, APR, first-month interest.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            accountId: { type: 'string', description: 'The card (id from get_credit_cards)' },
+            kind: { type: 'string', enum: ['cash_advance', 'foreign', 'late', 'balance_transfer'] },
+            amount: { type: 'number', description: 'Dollars' },
+          },
+          required: ['accountId', 'kind', 'amount'],
+        },
+        run: async (args) => JSON.stringify(await this.readTools.getCardCost(userId, args as any)),
+      }),
+      betaTool({
+        name: 'read_card_document',
+        description: 'A condensed digest of one uploaded card document (ids from get_credit_cards → documents) for questions the terms do not cover.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            documentId: { type: 'string' },
+            section: { type: 'string', description: 'Only the sections whose heading contains this (e.g. "fees")' },
+          },
+          required: ['documentId'],
+        },
+        run: async (args) => JSON.stringify(await this.readTools.readCardDocument(userId, args as any)),
       }),
       betaTool({
         name: 'get_debts',

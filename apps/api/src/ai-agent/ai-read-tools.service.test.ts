@@ -7,6 +7,8 @@ import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { ProjectCategory } from '../projects/project-category.entity';
 import { CategorizationRule } from '../categorization-rules/categorization-rule.entity';
 import { AiReadToolsService } from './ai-read-tools.service';
+import { NotFoundException } from '@nestjs/common';
+import { kitTerms } from '../cards/math/fixture';
 
 async function makeDataSource() {
   const ds = new DataSource({
@@ -27,9 +29,9 @@ describe('AiReadToolsService', () => {
 
   // Real constructor order: (txRepo, transactions, categories, budgets, netWorthGoal,
   // bankAccounts, debts, creditCards). Only what each test touches is real.
-  function makeService(creditCards: any = {}, projects: any = {}, extra: { categories?: any; budgets?: any; netWorthGoal?: any; bankAccounts?: any } = {}) {
+  function makeService(creditCards: any = {}, projects: any = {}, extra: { categories?: any; budgets?: any; netWorthGoal?: any; bankAccounts?: any; cardDocuments?: any } = {}) {
     return new AiReadToolsService(
-      ds.getRepository(Transaction), {} as any, extra.categories ?? {}, extra.budgets ?? {}, extra.netWorthGoal ?? {}, extra.bankAccounts ?? {}, {} as any, creditCards, projects as any,
+      ds.getRepository(Transaction), {} as any, extra.categories ?? {}, extra.budgets ?? {}, extra.netWorthGoal ?? {}, extra.bankAccounts ?? {}, {} as any, creditCards, projects as any, extra.cardDocuments,
     );
   }
 
@@ -225,6 +227,69 @@ describe('AiReadToolsService', () => {
     });
     expect(await service.getCreditCards('u1')).toEqual({
       cards: [], totals: { balance: 0, creditLimit: 0, utilizationPct: null }, profile: null,
+    });
+  });
+
+  describe('card terms tools', () => {
+    const cardsWithTerms = () => ({
+      listForUser: async () => [
+        { accountId: grey.id, accountName: 'GREY BOA', officialName: 'Customized Cash Rewards', bankName: 'Bank of America', terms: kitTerms({ category: 'gas', setOn: '2026-10-01' }), documents: { count: 1, latestKind: 'welcome_kit', latestAt: null } },
+        { accountId: red.id, accountName: 'RED BOA', officialName: null, bankName: 'Bank of America', terms: null, documents: { count: 0, latestKind: null, latestAt: null } },
+      ],
+    });
+
+    beforeEach(async () => {
+      const cats = ds.getRepository(Category);
+      const transport = await cats.save(cats.create({ userId: 'u1', name: 'Transport', icon: '🚗', color: '#4BA8D8', type: 'expense' }));
+      await ds.getRepository(Transaction).update({ name: 'Chevron' }, { categoryId: transport.id });
+    });
+
+    it('getBestCardFor resolves a merchant to its category through the ledger', async () => {
+      const out = await makeService(cardsWithTerms()).getBestCardFor('u1', { merchant: 'chevron' }, '2026-10-15');
+      expect(out.category).toBe('gas');
+      expect(out.from).toBe('merchant');
+      expect(out.ranked.map((r) => [r.accountId, r.rate, r.centsPer100, r.viaChoice])).toEqual([[grey.id, 3, 300, true]]);
+      const unknown = await makeService(cardsWithTerms()).getBestCardFor('u1', { merchant: 'nowhere' }, '2026-10-15');
+      expect(unknown).toMatchObject({ category: 'other', from: 'default' });
+      expect((await makeService(cardsWithTerms()).getBestCardFor('u1', { category: 'groceries' }, '2026-10-15')).ranked[0].rate).toBe(2);
+    });
+
+    it('getBestCardFor reports quarterly headroom from this quarter\'s spend on the card', async () => {
+      const out = await makeService(cardsWithTerms()).getBestCardFor('u1', { category: 'gas' }, '2026-10-15');
+      expect(out.headroom).toEqual([{ accountId: grey.id, name: 'Customized Cash Rewards', cap: 2500, spent: 40, left: 2460, resetsOn: '2027-01-01' }]);
+    });
+
+    it('getCardDeadlines lists every card\'s dated terms soonest first', async () => {
+      const out = await makeService(cardsWithTerms()).getCardDeadlines('u1', '2026-10-15');
+      expect(out[0]).toMatchObject({ accountId: grey.id, deadline: { kind: 'choice_change', on: '2026-11-01' } });
+      expect(out.map((d) => d.deadline.on)).toEqual([...out.map((d) => d.deadline.on)].sort());
+    });
+
+    it('getCardCost returns no_terms for a card without terms', async () => {
+      const svc = makeService(cardsWithTerms());
+      expect(await svc.getCardCost('u1', { accountId: red.id, kind: 'foreign', amount: 100 }, '2026-10-15')).toEqual({ error: 'no_terms' });
+      expect(await svc.getCardCost('u1', { accountId: 'nope', kind: 'foreign', amount: 100 }, '2026-10-15')).toEqual({ error: 'not_found' });
+      expect(await svc.getCardCost('u1', { accountId: grey.id, kind: 'foreign', amount: 100 }, '2026-10-15')).toMatchObject({ fee: 3, total: 3 });
+    });
+
+    it('readCardDocument filters sections and never returns another user\'s document', async () => {
+      const cardDocuments = {
+        own: async (userId: string, id: string) => {
+          if (userId !== 'u1' || id !== 'd1') throw new NotFoundException();
+          return { kind: 'welcome_kit', termsAsOf: '2026-11-26', textLayer: 'A short text layer', digest: [
+            { section: 'Rewards at a glance', points: ['1% on everything'] },
+            { section: 'Fees', points: ['Foreign transaction 3%'] },
+          ] };
+        },
+      };
+      const svc = makeService({}, {}, { cardDocuments });
+      const all = await svc.readCardDocument('u1', { documentId: 'd1' });
+      expect(all).toMatchObject({ kind: 'welcome_kit', termsAsOf: '2026-11-26', text: null });
+      expect('digest' in all && all.digest.map((s) => s.section)).toEqual(['Rewards at a glance', 'Fees']);
+      const fees = await svc.readCardDocument('u1', { documentId: 'd1', section: 'fee' });
+      expect('digest' in fees && fees.digest.map((s) => s.section)).toEqual(['Fees']);
+      expect('text' in fees && fees.text).toBe('A short text layer');
+      expect(await svc.readCardDocument('u2', { documentId: 'd1' })).toEqual({ error: 'not_found' });
     });
   });
 });

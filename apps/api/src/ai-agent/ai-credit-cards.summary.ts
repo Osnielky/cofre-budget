@@ -1,4 +1,8 @@
 import type { CardProfileView, CardView, AprType } from '../cards/card-types';
+import type { CardTermsView } from '../cards/documents/document-types';
+
+/* A card's terms as the model sees them: what the documents state, minus bookkeeping. */
+export type AiCardTerms = Omit<CardTermsView, 'manualFields' | 'sourceDocumentIds' | 'updatedAt'>;
 
 /* What Ask Cofre's get_credit_cards tool returns. Derived figures are computed here,
    in tested code, so the model explains numbers rather than inventing them. */
@@ -31,6 +35,10 @@ export interface AiCreditCard {
   dataSource: CardDataSource;
   /* Key facts we don't have, so the model can ask for them instead of guessing. */
   missing: ('creditLimit' | 'purchaseApr' | 'minimumPayment' | 'nextPaymentDueDate')[];
+  /* Rates, fees, rewards and benefits from the card's documents; null until one is confirmed. */
+  terms: AiCardTerms | null;
+  /* Uploaded documents for this card (ids via GET /cards/:id/documents; read with read_card_document). */
+  documents: number;
 }
 
 export interface AiCreditCardsSummary {
@@ -83,7 +91,14 @@ function summarizeCard(c: CardView): AiCreditCard {
     rewardsBalance: c.rewardsBalance,
     dataSource: dataSource(c),
     missing,
+    terms: c.terms ? aiTerms(c.terms) : null,
+    documents: c.documents?.count ?? 0,
   };
+}
+
+function aiTerms(t: CardTermsView): AiCardTerms {
+  const { manualFields: _m, sourceDocumentIds: _s, updatedAt: _u, ...rest } = t;
+  return rest;
 }
 
 export function summarizeCreditCards(cards: CardView[], profile: CardProfileView | null): AiCreditCardsSummary {

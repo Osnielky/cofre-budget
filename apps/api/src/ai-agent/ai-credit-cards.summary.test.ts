@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { summarizeCreditCards } from './ai-credit-cards.summary';
 import type { CardView, CardProfileView } from '../cards/card-types';
+import { kitTerms } from '../cards/math/fixture';
 
 function card(overrides: Partial<CardView> = {}): CardView {
   return {
@@ -15,6 +16,7 @@ function card(overrides: Partial<CardView> = {}): CardView {
     lastPaymentAmount: 200, lastPaymentDate: '2026-09-25', isOverdue: false,
     promoAprEndsOn: null, rewardsBalance: null,
     liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: '2026-10-16T10:00:00.000Z', hasBankData: true,
+    terms: null, documents: { count: 0, latestKind: null, latestAt: null },
     ...overrides,
   };
 }
@@ -22,6 +24,7 @@ function card(overrides: Partial<CardView> = {}): CardView {
 const profile: CardProfileView = {
   goal: 'pay_off_debt', annualFeeOk: false, creditScoreBand: '670-739',
   monthlyDebtBudget: 500, plannedPurchaseAmount: null, plannedPurchaseNote: null,
+  creditScore: null, creditScoreSource: null, creditScoreAsOf: null,
 };
 
 describe('summarizeCreditCards', () => {
@@ -49,6 +52,8 @@ describe('summarizeCreditCards', () => {
       rewardsBalance: null,
       dataSource: 'bank',
       missing: [],
+      terms: null,
+      documents: 0,
     });
     expect(out.totals).toEqual({ balance: 1645.96, creditLimit: 5000, utilizationPct: 32.9 });
     expect(out.profile).toEqual(profile);
@@ -84,5 +89,19 @@ describe('summarizeCreditCards', () => {
     expect(out.totals).toEqual({ balance: 1645.96, creditLimit: 5000, utilizationPct: 32.9 });
     expect(out.cards[1].name).toBe('RED BOA');
     expect(out.cards[1].estimatedMonthlyInterest).toBe(0);
+  });
+
+  it('carries the terms and the document count per card', () => {
+    const terms = kitTerms({ category: 'gas', setOn: '2026-12-01' });
+    const out = summarizeCreditCards([card({ terms, documents: { count: 2, latestKind: 'welcome_kit', latestAt: '2026-12-15T00:00:00.000Z' } })], null);
+    const c = out.cards[0];
+    expect(c.documents).toBe(2);
+    expect(c.terms?.productName).toBe('Customized Cash Rewards');
+    expect(c.terms?.rates).toHaveLength(5);
+    expect(c.terms?.choiceCategory).toEqual({ category: 'gas', setOn: '2026-12-01' });
+    expect(c.terms?.termsAsOf).toBe('2026-11-26');
+    expect(c.terms).not.toHaveProperty('manualFields');
+    expect(c.terms).not.toHaveProperty('sourceDocumentIds');
+    expect(c.terms).not.toHaveProperty('updatedAt');
   });
 });

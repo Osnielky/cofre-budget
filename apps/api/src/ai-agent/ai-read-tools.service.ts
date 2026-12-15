@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Transaction } from '../transactions/transaction.entity';
@@ -16,6 +16,27 @@ import { ProjectsService } from '../projects/projects.service';
 import { CreditCardsService } from '../cards/credit-cards.service';
 import { summarizeCreditCards, type AiCreditCardsSummary } from './ai-credit-cards.summary';
 import { monthKeyOf, type SnapshotInput } from './ai-snapshot';
+import { CardDocumentsService } from '../cards/documents/card-documents.service';
+import { REWARD_CATEGORIES, type CardTermsView, type DigestSection, type DocumentKind, type RewardCategory } from '../cards/documents/document-types';
+import { rewardCategoryOf } from '../cards/math/reward-categories';
+import { bestCardFor, capHeadroom, type CardRanking } from '../cards/math/rewards.math';
+import { deadlines, type Deadline } from '../cards/math/deadlines.math';
+import { costOf, type Cost, type CostKind } from '../cards/math/cost.math';
+import { quarterOf } from '../cards/math/periods';
+
+/** Today as YYYY-MM-DD in the server's zone (the ledger's dates are plain days). */
+export function localDate(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export interface CardHeadroom { accountId: string; name: string; cap: number; spent: number; left: number; resetsOn: string }
+export interface BestCardAnswer { category: RewardCategory; from: 'category' | 'merchant' | 'default'; ranked: CardRanking[]; headroom: CardHeadroom[] }
+export interface CardDeadline { accountId: string; name: string; deadline: Deadline }
+export type CardDocumentDigest = { kind: DocumentKind; termsAsOf: string | null; digest: DigestSection[]; text: string | null } | { error: 'not_found' };
+
+/* The text layer rides along with a named section only while it is short enough to be
+   one tool result, never the whole 30-page kit. */
+const MAX_INLINE_TEXT = 6000;
 
 export interface GetTransactionsArgs {
   startDate?: string;
@@ -69,6 +90,7 @@ export class AiReadToolsService {
     private debts: DebtsService,
     private creditCards: CreditCardsService,
     private projects: ProjectsService,
+    @Optional() private cardDocuments?: CardDocumentsService,
   ) {}
 
   async getTransactions(userId: string, args: GetTransactionsArgs) {
@@ -106,8 +128,8 @@ export class AiReadToolsService {
 
   /** Cash-flow rows in a date range: the dashboard's `inCashFlow` rule (no transfer / savings
    *  categories, no debt payments, no tracking accounts) plus no split parents and no trades. */
-  private cashFlowRows(userId: string, startDate: string, endDate: string) {
-    return this.txRepo.createQueryBuilder('tx')
+  private cashFlowRows(userId: string, startDate: string, endDate: string, bankAccountId?: string) {
+    const qb = this.txRepo.createQueryBuilder('tx')
       .leftJoin('tx.categoryRef', 'cat')
       .leftJoin('tx.bankAccount', 'ba')
       .select(['tx.amount', 'tx.date', 'tx.name', 'tx.merchantName'])
@@ -118,8 +140,9 @@ export class AiReadToolsService {
       .andWhere("(cat.type IS NULL OR cat.type NOT IN ('transfer', 'savings'))")
       .andWhere('tx.debtId IS NULL')
       .andWhere('(ba.accountType IS NULL OR ba.accountType NOT IN (:...tracking))', { tracking: [...TRACKING_TYPES] })
-      .andWhere(NOT_A_TRADE_SQL)
-      .getRawMany<{ tx_amount: string; tx_date: string; tx_name: string; tx_merchantName: string | null; categoryName: string | null }>();
+      .andWhere(NOT_A_TRADE_SQL);
+    if (bankAccountId) qb.andWhere('tx.bankAccountId = :bankAccountId', { bankAccountId });
+    return qb.getRawMany<{ tx_amount: string; tx_date: string; tx_name: string; tx_merchantName: string | null; categoryName: string | null }>();
   }
 
   /** Spending in a period, grouped — one small answer to "where does my money go" instead
@@ -226,6 +249,97 @@ export class AiReadToolsService {
   async getCreditCards(userId: string): Promise<AiCreditCardsSummary> {
     const [cards, profile] = await Promise.all([this.creditCards.listForUser(userId), this.creditCards.getProfile(userId)]);
     return summarizeCreditCards(cards, profile);
+  }
+
+  /* ---- Card terms (the owner's own cards; math in cards/math, never in the model) ---- */
+
+  private async cardsWithNames(userId: string): Promise<{ accountId: string; name: string; terms: CardTermsView | null }[]> {
+    const cards = await this.creditCards.listForUser(userId);
+    return cards.map((c) => ({ accountId: c.accountId, name: c.officialName ?? c.accountName, terms: c.terms ?? null }));
+  }
+
+  /** Which card to use for a category (or a merchant, resolved through the ledger's newest
+   *  matching row), with the bonus-rate room left this quarter on each capped card. */
+  async getBestCardFor(userId: string, args: { category?: string; merchant?: string }, today: string = localDate()): Promise<BestCardAnswer> {
+    let category: RewardCategory = 'other';
+    let from: BestCardAnswer['from'] = 'default';
+    if (args.category && (REWARD_CATEGORIES as readonly string[]).includes(args.category)) {
+      category = args.category as RewardCategory;
+      from = 'category';
+    } else if (args.merchant?.trim()) {
+      const m = `%${args.merchant.trim().toLowerCase()}%`;
+      const row = await this.txRepo.createQueryBuilder('tx')
+        .leftJoinAndSelect('tx.categoryRef', 'categoryRef')
+        .where('tx.userId = :userId', { userId })
+        .andWhere('(LOWER(tx.merchantName) LIKE :m OR LOWER(tx.name) LIKE :m)', { m })
+        .orderBy('tx.date', 'DESC')
+        .getOne();
+      if (row) {
+        category = row.categoryRef ? rewardCategoryOf(row.categoryRef.name) : 'other';
+        from = 'merchant';
+      }
+    }
+
+    const cards = await this.cardsWithNames(userId);
+    const ranked = bestCardFor(cards, category, today);
+    const quarter = quarterOf(today);
+    const headroom: CardHeadroom[] = [];
+    for (const card of cards) {
+      const tiers = card.terms?.rewards?.tiers ?? [];
+      if (!card.terms || !tiers.some((t) => t.cap)) continue;
+      const rows = await this.cashFlowRows(userId, quarter.start, quarter.end, card.accountId);
+      const spend: Partial<Record<RewardCategory, number>> = {};
+      for (const r of rows) {
+        const amount = Number(r.tx_amount);
+        if (amount >= 0) continue;
+        const key = rewardCategoryOf(r.categoryName ?? '');
+        spend[key] = (spend[key] ?? 0) + Math.abs(amount);
+      }
+      const chosen = card.terms.choiceCategory?.category ?? null;
+      const spentByTier = tiers.map((t) => t.categories
+        .filter((c) => (t.choice ? c === chosen : true))
+        .reduce((sum, c) => sum + (spend[c] ?? 0), 0));
+      const seen = new Set<string>();
+      for (const room of capHeadroom(card.terms, spentByTier, today)) {
+        const key = `${room.cap}|${room.spent}|${room.resetsOn}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        headroom.push({ accountId: card.accountId, name: card.name, cap: room.cap, spent: room.spent, left: room.left, resetsOn: room.resetsOn });
+      }
+    }
+    return { category, from, ranked, headroom };
+  }
+
+  /** Every dated term across the user's cards, soonest first. */
+  async getCardDeadlines(userId: string, today: string = localDate()): Promise<CardDeadline[]> {
+    const cards = await this.cardsWithNames(userId);
+    return cards
+      .flatMap((c) => (c.terms ? deadlines(c.terms, today).map((deadline) => ({ accountId: c.accountId, name: c.name, deadline })) : []))
+      .sort((a, b) => a.deadline.on.localeCompare(b.deadline.on));
+  }
+
+  async getCardCost(userId: string, args: { accountId: string; kind: CostKind; amount: number }, today: string = localDate()): Promise<Cost | { error: 'no_terms' | 'not_found' }> {
+    const cards = await this.cardsWithNames(userId);
+    const card = cards.find((c) => c.accountId === args.accountId);
+    if (!card) return { error: 'not_found' };
+    if (!card.terms) return { error: 'no_terms' };
+    return costOf(card.terms, { kind: args.kind, amount: Number(args.amount) || 0 }, today) ?? { error: 'no_terms' };
+  }
+
+  /** The digest of one uploaded document; a named section narrows it and may add the text layer. */
+  async readCardDocument(userId: string, args: { documentId: string; section?: string }): Promise<CardDocumentDigest> {
+    if (!this.cardDocuments) return { error: 'not_found' };
+    let row: { kind: DocumentKind; termsAsOf: string | null; digest: DigestSection[] | null; textLayer: string | null };
+    try {
+      row = await this.cardDocuments.own(userId, args.documentId);
+    } catch (err) {
+      if (err instanceof NotFoundException) return { error: 'not_found' };
+      throw err;
+    }
+    const wanted = args.section?.trim().toLowerCase();
+    const digest = (row.digest ?? []).filter((s) => !wanted || s.section.toLowerCase().includes(wanted));
+    const text = wanted && row.textLayer && row.textLayer.length < MAX_INLINE_TEXT ? row.textLayer : null;
+    return { kind: row.kind, termsAsOf: row.termsAsOf, digest, text };
   }
 
   async getDebts(userId: string) {
