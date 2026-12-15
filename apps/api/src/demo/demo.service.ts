@@ -363,6 +363,16 @@ export class DemoService implements OnApplicationBootstrap {
         manualEditedAt: new Date(), plaidData: null, liabilitiesSyncedAt: null,
       }));
     }
+    if (em.connection.hasMetadata(CardTerms)) {
+      const terms = em.getRepository(CardTerms);
+      for (const t of data.cardTerms) {
+        const bankAccountId = accId.get(t.accountKey);
+        if (!bankAccountId) continue;
+        await terms.save(terms.create({
+          userId, bankAccountId, ...t.terms, choiceCategory: t.choiceCategory, sourceDocumentIds: [], manualFields: [],
+        }));
+      }
+    }
     if (em.connection.hasMetadata(CardProfile)) {
       const profiles = em.getRepository(CardProfile);
       await profiles.save(profiles.create({

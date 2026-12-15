@@ -1,4 +1,5 @@
 import type { AiMessageWidget } from '../ai-agent/ai-message.entity';
+import type { CardTermsInput, ChoiceCategory } from '../cards/documents/document-types';
 /**
  * Demo data generator. Pure and deterministic: the same { year, today } always
  * produces the same graph, so Rockefeller and every visitor sandbox match and
@@ -43,6 +44,11 @@ export interface DemoCardDetail {
   accountKey: string; creditLimit: number; officialName: string; purchaseApr: number; lastStatementBalance: number;
   lastStatementDate: string; minimumPayment: number; nextPaymentDueDate: string; lastPaymentAmount: number; lastPaymentDate: string;
 }
+export interface DemoCardTerms {
+  accountKey: string;
+  terms: CardTermsInput;
+  choiceCategory: ChoiceCategory | null;
+}
 export interface DemoData {
   accounts: DemoAccount[];
   categories: DemoCategory[];
@@ -53,6 +59,7 @@ export interface DemoData {
   debts: DemoDebt[];
   projects: DemoProject[];
   cardDetails: DemoCardDetail[];
+  cardTerms: DemoCardTerms[];
   cardProfile: { goal: 'pay_off_debt' | 'cashback' | 'travel' | 'build_credit'; annualFeeOk: boolean; creditScoreBand: '740-799'; monthlyDebtBudget: number };
   netWorthSnapshots: { date: string; value: number }[];
   goalTargetDate: string;
@@ -327,6 +334,75 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
       minimumPayment: 40, nextPaymentDueDate: ymd(year, dueM, 25), lastPaymentAmount: round2(cardSpendByMonth.sapphire[Math.max(1, stmtMonth - 1)]), lastPaymentDate: ymd(year, todayM, 25 <= Number(today.slice(8, 10)) ? 25 : 1) },
   ];
 
+  /* ── Card terms (what a welcome kit would state; the demo has no PDF behind them) ── */
+  const shiftDays = (from: string, days: number) => {
+    const [y, m, d] = from.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d + days));
+    return ymd(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+  };
+  const termsAsOf = shiftDays(today, -400);
+  const promoEnd = shiftDays(today, 45);
+  const cardTerms: DemoCardTerms[] = [
+    {
+      accountKey: 'amex', choiceCategory: null,
+      terms: {
+        productName: 'Blue Cash Everyday® Card', network: 'amex', creditLine: 8000, cashCreditLine: 1600,
+        rates: [
+          { kind: 'purchase', apr: 24.99, variable: true, label: null, intro: { apr: 0, endsOn: promoEnd, endsText: null, offerId: null, postingBy: null } },
+          { kind: 'cash_advance', apr: 29.99, variable: true, label: null, intro: null },
+          { kind: 'penalty', apr: 29.99, variable: true, label: null, intro: null },
+        ],
+        fees: [
+          { kind: 'foreign_transaction', pct: 2.7, min: null, max: null, flat: null, introPct: null, introUntil: null, note: null },
+          { kind: 'late_payment', pct: null, min: null, max: 40, flat: null, introPct: null, introUntil: null, note: 'Up to $40' },
+          { kind: 'cash_advance', pct: 5, min: 10, max: null, flat: null, introPct: null, introUntil: null, note: null },
+        ],
+        rewards: {
+          unit: 'cashback', pointValueCents: 1, base: { rate: 1 },
+          tiers: [
+            { rate: 3, categories: ['groceries'], choice: false, cap: { amount: 6000, period: 'year', sharedWith: [] } },
+            { rate: 3, categories: ['online_retail', 'gas'], choice: false, cap: null },
+          ],
+          exclusions: ['Superstores and warehouse clubs are not supermarkets'], bonusProgram: null,
+        },
+        benefits: [
+          { kind: 'purchase_protection', summary: 'Covers eligible purchases against theft or damage for 90 days' },
+          { kind: 'extended_warranty', summary: 'Adds a year to U.S. manufacturer warranties of five years or less' },
+        ],
+        gracePeriodDays: 25, termsAsOf,
+      },
+    },
+    {
+      accountKey: 'sapphire', choiceCategory: null,
+      terms: {
+        productName: 'Chase Sapphire Preferred®', network: 'visa', creditLine: 12000, cashCreditLine: 2400,
+        rates: [
+          { kind: 'purchase', apr: 27.24, variable: true, label: null, intro: null },
+          { kind: 'balance_transfer', apr: 27.24, variable: true, label: null, intro: null },
+          { kind: 'cash_advance', apr: 29.99, variable: true, label: null, intro: null },
+        ],
+        fees: [
+          { kind: 'annual', pct: null, min: null, max: null, flat: 95, introPct: null, introUntil: null, note: null },
+          { kind: 'foreign_transaction', pct: 0, min: null, max: null, flat: null, introPct: null, introUntil: null, note: 'No foreign transaction fee' },
+          { kind: 'late_payment', pct: null, min: null, max: 40, flat: null, introPct: null, introUntil: null, note: null },
+        ],
+        rewards: {
+          unit: 'points', pointValueCents: 1.25, base: { rate: 1 },
+          tiers: [
+            { rate: 3, categories: ['dining', 'streaming'], choice: false, cap: null },
+            { rate: 2, categories: ['travel'], choice: false, cap: null },
+          ],
+          exclusions: [], bonusProgram: { name: 'Chase Travel', note: 'Points are worth 25% more when redeemed for travel through Chase' },
+        },
+        benefits: [
+          { kind: 'travel_assistance', summary: 'Trip cancellation and interruption insurance, baggage delay coverage' },
+          { kind: 'rental_car', summary: 'Primary auto rental collision damage waiver' },
+        ],
+        gracePeriodDays: 21, termsAsOf,
+      },
+    },
+  ];
+
   /* ── Net worth snapshots on the 1st of each month up to today ── */
   const netWorthSnapshots: { date: string; value: number }[] = [];
   for (let m = 1; m <= todayM; m++) {
@@ -341,7 +417,7 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
   }
 
   return {
-    accounts, categories, transactions: tx, budgets, recurringRules, categorizationRules, debts, projects, cardDetails,
+    accounts, categories, transactions: tx, budgets, recurringRules, categorizationRules, debts, projects, cardDetails, cardTerms,
     cardProfile: { goal: 'travel', annualFeeOk: true, creditScoreBand: '740-799', monthlyDebtBudget: 900 },
     netWorthSnapshots,
     goalTargetDate: `${year + 15}-01-01`,

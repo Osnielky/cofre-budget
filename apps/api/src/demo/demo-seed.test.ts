@@ -90,4 +90,21 @@ describe('generateDemoData', () => {
     const uncat = data.transactions.filter((t) => t.category == null && !t.transferPairKey && !t.projectKey);
     expect(uncat.length).toBeGreaterThanOrEqual(12);
   });
+
+  it('seeds terms for both demo cards with one promo ending within 60 days', () => {
+    expect(data.cardTerms.map((t) => t.accountKey).sort()).toEqual(['amex', 'sapphire']);
+    const amex = data.cardTerms.find((t) => t.accountKey === 'amex')!;
+    const sapphire = data.cardTerms.find((t) => t.accountKey === 'sapphire')!;
+    expect(amex.terms.productName).toBe('Blue Cash Everyday® Card');
+    expect(amex.terms.rewards?.unit).toBe('cashback');
+    expect(amex.terms.rewards?.tiers[0]).toMatchObject({ rate: 3, categories: ['groceries'], cap: { amount: 6000, period: 'year' } });
+    const promo = amex.terms.rates.find((r) => r.kind === 'purchase')?.intro?.endsOn;
+    expect(promo).toBe('2026-12-04'); // today + 45 days
+    expect(amex.terms.termsAsOf).toBe('2025-09-15'); // today − 400 days
+    expect(amex.terms.fees.map((f) => f.kind).sort()).toEqual(['cash_advance', 'foreign_transaction', 'late_payment']);
+    expect(sapphire.terms.rewards).toMatchObject({ unit: 'points', pointValueCents: 1.25 });
+    expect(sapphire.terms.fees.find((f) => f.kind === 'annual')?.flat).toBe(95);
+    expect(sapphire.terms.rates[0].intro).toBeNull();
+    expect(amex.choiceCategory).toBeNull();
+  });
 });

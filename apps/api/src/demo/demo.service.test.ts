@@ -18,13 +18,14 @@ import { Subscription } from '../billing/subscription.entity';
 import { NetWorthSnapshot } from '../net-worth-goal/net-worth-snapshot.entity';
 import { CreditCardDetail } from '../cards/credit-card-detail.entity';
 import { CardProfile } from '../cards/card-profile.entity';
+import { CardTerms } from '../cards/documents/card-terms.entity';
 import { DemoService, DEMO_OWNER_EMAIL, DEMO_OWNER_PASSWORD } from './demo.service';
 import { UsersService } from '../users/users.service';
 
 /* jsonb columns (AI messages, receipts) are not supported by sqlite, so this
    suite covers every other table; populate() skips the conversation when the
    repository is absent. */
-const ENTITIES = [User, BankAccount, PlaidItem, Transaction, RecurringRule, Category, Budget, Project, ProjectCategory, Debt, DebtPayment, ConnectedApp, CategorizationRule, Subscription, NetWorthSnapshot, CreditCardDetail, CardProfile];
+const ENTITIES = [User, BankAccount, PlaidItem, Transaction, RecurringRule, Category, Budget, Project, ProjectCategory, Debt, DebtPayment, ConnectedApp, CategorizationRule, Subscription, NetWorthSnapshot, CreditCardDetail, CardProfile, CardTerms];
 
 let ds: DataSource;
 let service: DemoService;
@@ -52,6 +53,7 @@ async function rowsOwnedBy(userId: string): Promise<Record<string, number>> {
     projectCategories: await r(ProjectCategory).countBy({ userId }),
     cardDetails: await r(CreditCardDetail).countBy({ userId }),
     cardProfiles: await r(CardProfile).countBy({ userId }),
+    cardTerms: await r(CardTerms).countBy({ userId }),
     snapshots: await r(NetWorthSnapshot).countBy({ userId }),
   };
 }
@@ -76,6 +78,7 @@ describe('DemoService visitors', { timeout: SEED_TIMEOUT }, () => {
     expect(rows.debts).toBe(3);
     expect(rows.payments).toBe(3);
     expect(rows.cardDetails).toBe(2);
+    expect(rows.cardTerms).toBe(2);
     expect(rows.cardProfiles).toBe(1);
     expect(rows.snapshots).toBe(10);
     const fresh = await ds.getRepository(User).findOneByOrFail({ id: user.id });
