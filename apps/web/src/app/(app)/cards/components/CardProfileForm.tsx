@@ -6,7 +6,7 @@ import { GOAL_LABELS, SCORE_BANDS } from '@/lib/cards/profile';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
 
-const EMPTY: CardProfileView = { goal: null, annualFeeOk: null, creditScoreBand: null, monthlyDebtBudget: null, plannedPurchaseAmount: null, plannedPurchaseNote: null };
+const EMPTY: CardProfileView = { goal: null, annualFeeOk: null, creditScoreBand: null, monthlyDebtBudget: null, plannedPurchaseAmount: null, plannedPurchaseNote: null, creditScore: null, creditScoreSource: null, creditScoreAsOf: null };
 
 function toAmount(s: string): number | null | undefined {
   const t = s.trim().replace(/[$,\s]/g, '');

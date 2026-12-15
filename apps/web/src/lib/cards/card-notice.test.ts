@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { cardNotice } from './card-notice';
 import type { CardView } from './types';
+import { kitTerms } from './terms.fixture';
 
 const base: CardView = {
   accountId: 'a', bankName: 'Chase', accountName: 'Freedom', last4: '1234', balance: 100,
@@ -9,6 +10,7 @@ const base: CardView = {
   lastStatementBalance: null, lastStatementDate: null, minimumPayment: null, nextPaymentDueDate: null,
   lastPaymentAmount: null, lastPaymentDate: null, isOverdue: null, promoAprEndsOn: null, rewardsBalance: null,
   liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: null, hasBankData: true,
+  terms: null, documents: { count: 0, latestKind: null, latestAt: null },
 };
 
 describe('cardNotice', () => {
@@ -35,5 +37,23 @@ describe('cardNotice', () => {
   });
   it('is quiet once a manual card has APR and limit', () => {
     expect(cardNotice({ ...base, provider: 'manual', plaidItemId: null, plaidItemStatus: null, liabilitiesStatus: 'manual' })).toBeNull();
+  });
+
+  it('promo_ending appears for an intro ending in 30 days and not for one in 90', () => {
+    const soon = kitTerms();
+    soon.rates[0].intro!.endsOn = '2027-01-14';
+    const n = cardNotice({ ...base, terms: soon }, '2026-12-15');
+    expect(n?.kind).toBe('promo_ending');
+    expect(n?.message).toBe('0% on purchases ends Jan 14 — then 24.74% applies.');
+    const later = kitTerms();
+    later.rates[0].intro!.endsOn = '2027-03-15';
+    expect(cardNotice({ ...base, terms: later }, '2026-12-15')).toBeNull();
+  });
+  it('no_terms is quieter than add_details', () => {
+    expect(cardNotice({ ...base, aprs: [] }, '2026-12-15')?.kind).toBe('add_details');
+    const n = cardNotice(base, '2026-12-15', { termsAvailable: true });
+    expect(n?.kind).toBe('no_terms');
+    expect(n?.message).toBe("Upload this card's welcome kit so Cofre knows its rewards and fees.");
+    expect(cardNotice({ ...base, terms: kitTerms() }, '2026-12-15', { termsAvailable: true })).toBeNull();
   });
 });

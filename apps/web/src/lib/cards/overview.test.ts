@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { utilizationRating, availableCredit, highestApr, nextPayment, strategyTips } from './overview';
 import type { CardView } from './types';
+import { kitTerms } from './terms.fixture';
 
 function card(o: Partial<CardView> = {}): CardView {
   return {
@@ -10,6 +11,7 @@ function card(o: Partial<CardView> = {}): CardView {
     lastStatementBalance: null, lastStatementDate: null, minimumPayment: 40, nextPaymentDueDate: '2026-10-20',
     lastPaymentAmount: null, lastPaymentDate: null, isOverdue: false, promoAprEndsOn: null, rewardsBalance: null,
     liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: null, hasBankData: true,
+    terms: null, documents: { count: 0, latestKind: null, latestAt: null },
     ...o,
   };
 }
@@ -84,5 +86,32 @@ describe('strategyTips', () => {
 
   it('caps at four tips', () => {
     expect(strategyTips([card()], TODAY).length).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('strategyTips with terms', () => {
+  const chosen = kitTerms({ category: 'gas', setOn: '2026-10-01' });
+  const grocery2: CardView = card({ accountId: 'b', accountName: 'Freedom', officialName: null, nextPaymentDueDate: '2026-12-20', terms: { ...kitTerms(), rewards: { unit: 'cashback', pointValueCents: 1, base: { rate: 1 }, tiers: [{ rate: 2, categories: ['groceries'], choice: false, cap: null }], exclusions: [], bonusProgram: null }, rates: kitTerms().rates.map((r) => ({ ...r, intro: null })) } });
+  const cash: CardView = card({ accountId: 'a', officialName: 'Cash Rewards', nextPaymentDueDate: '2026-12-20', terms: chosen });
+
+  it('best_card names the top earner for the biggest spend category', () => {
+    const tips = strategyTips([cash, grocery2], '2026-10-16', { groceries: 900, gas: 300 });
+    const best = tips.find((t) => t.kind === 'best_card');
+    expect(best?.title).toBe('Use Cash Rewards for groceries');
+    expect(best?.detail).toBe('2% back — your other cards earn 2%.');
+    expect(strategyTips([cash, grocery2], '2026-10-16').some((t) => t.kind === 'best_card')).toBe(false);
+  });
+  it('cap_room appears under $500 of room', () => {
+    const tips = strategyTips([cash], '2026-10-16', { groceries: 900, gas: 300 }, { a: [1900, 200] });
+    const room = tips.find((t) => t.kind === 'cap_room');
+    expect(room?.title).toBe('$400 of bonus-rate room left on Cash Rewards');
+    expect(room?.detail).toBe('The 3% and 2% tiers reset Jan 1.');
+    expect(strategyTips([cash], '2026-10-16', { groceries: 100 }, { a: [100, 100] }).some((t) => t.kind === 'cap_room')).toBe(false);
+  });
+  it('deadline tip is the soonest', () => {
+    const tips = strategyTips([cash, grocery2], '2026-10-16');
+    const d = tips.find((t) => t.kind === 'deadline');
+    expect(d?.title).toBe('Choice category unlocks Nov 1, 2026');
+    expect(d?.detail).toBe('In 16 days — then you can change the 3% category.');
   });
 });

@@ -1,4 +1,5 @@
-import type { CardView } from './types';
+import type { CardView, Deadline, RewardCategory, RewardsTerms } from './types';
+import { capRooms, deadlineTitle, deadlinesFor, introAprFor, rateFor, REWARD_CATEGORY_LABELS, valuePerDollar, type CapRoom } from './terms';
 import { aprOf, totalUtilization } from './utilization';
 import { cardNotice } from './card-notice';
 
@@ -17,6 +18,8 @@ export function utilizationRating(ratio: number): UtilizationRating {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const cardName = (c: CardView) => c.officialName ?? c.accountName;
+const money0 = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+const lowerLabel = (c: RewardCategory) => { const l = REWARD_CATEGORY_LABELS[c]; return l.charAt(0).toLowerCase() + l.slice(1); };
 
 function utcDay(iso: string): number {
   const [y, m, d] = iso.split('-').map(Number);
@@ -63,13 +66,22 @@ export function nextPayment(cards: CardView[], today: string): { accountId: stri
   return next;
 }
 
-export type TipKind = 'utilization' | 'pay_first' | 'due_soon' | 'missing_data';
+export type TipKind = 'utilization' | 'pay_first' | 'due_soon' | 'missing_data' | 'best_card' | 'cap_room' | 'deadline';
 export interface StrategyTip { kind: TipKind; title: string; detail: string; tone: 'good' | 'warn' | 'info' }
 
 const DUE_SOON_DAYS = 7;
+/* A cap with less than this much bonus-rate spend left is worth a tip. */
+const CAP_ROOM_UNDER = 500;
+const MAX_TIPS = 6;
 
-/* Up to four tips, most useful first. */
-export function strategyTips(cards: CardView[], today: string): StrategyTip[] {
+/* Up to six tips, most useful first. `spendByCategory` (this quarter's spend by reward
+   category) unlocks the best-card tip; `spentByTier` (per card id, per tier) the cap-room tip. */
+export function strategyTips(
+  cards: CardView[],
+  today: string,
+  spendByCategory?: Partial<Record<RewardCategory, number>>,
+  spentByTier?: Record<string, number[]>,
+): StrategyTip[] {
   const tips: StrategyTip[] = [];
 
   const { ratio } = totalUtilization(cards);
@@ -100,8 +112,70 @@ export function strategyTips(cards: CardView[], today: string): StrategyTip[] {
     });
   }
 
+  const withTerms = cards.filter((c) => c.terms);
+  let soonest: { card: CardView; deadline: Deadline } | null = null;
+  for (const c of withTerms) {
+    const d = deadlinesFor(c.terms!, today)[0];
+    if (d && (!soonest || d.on < soonest.deadline.on)) soonest = { card: c, deadline: d };
+  }
+  if (soonest) {
+    const days = soonest.deadline.daysLeft;
+    const when = days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+    tips.push({
+      kind: 'deadline',
+      title: deadlineTitle(soonest.deadline, introAprFor(soonest.card.terms!, soonest.deadline)),
+      detail: `${when} — then ${soonest.deadline.then}.`,
+      tone: days <= 30 ? 'warn' : 'info',
+    });
+  }
+
+  if (spendByCategory && withTerms.length > 0) {
+    const top = (Object.entries(spendByCategory) as [RewardCategory, number][]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0];
+    if (top) {
+      const [category] = top;
+      const ranked = withTerms
+        .map((c) => { const hit = rateFor(c.terms!, category); return { card: c, rate: hit.rate, value: valuePerDollar(hit.rate, c.terms!.rewards!) }; })
+        .filter((r) => r.card.terms!.rewards)
+        .sort((a, b) => b.value - a.value || cardName(a.card).localeCompare(cardName(b.card)));
+      const best = ranked[0];
+      if (best && best.rate > 0) {
+        const word = (rate: number, rw: RewardsTerms, first: boolean) =>
+          rw.unit === 'cashback' ? `${rate}%${first ? ' back' : ''}` : `${rate}x ${rw.unit}`;
+        const othersBest = ranked[1];
+        const lead = word(best.rate, best.card.terms!.rewards!, true);
+        tips.push({
+          kind: 'best_card',
+          title: `Use ${cardName(best.card)} for ${lowerLabel(category)}`,
+          detail: othersBest
+            ? `${lead} — your other cards earn ${word(othersBest.rate, othersBest.card.terms!.rewards!, false)}.`
+            : `${lead} — the only card whose rewards Cofre knows.`,
+          tone: 'good',
+        });
+      }
+    }
+  }
+
+  if (spentByTier) {
+    let tightest: { card: CardView; room: CapRoom } | null = null;
+    for (const c of withTerms) {
+      for (const room of capRooms(c.terms!, spentByTier[c.accountId] ?? [], today)) {
+        if (room.left < CAP_ROOM_UNDER && (!tightest || room.left < tightest.room.left)) tightest = { card: c, room };
+      }
+    }
+    if (tightest) {
+      const rates = tightest.room.tierIndexes.map((i) => `${tightest!.card.terms!.rewards!.tiers[i].rate}%`);
+      const tiers = rates.length > 1 ? `${rates.slice(0, -1).join(', ')} and ${rates[rates.length - 1]} tiers reset` : `${rates[0]} tier resets`;
+      tips.push({
+        kind: 'cap_room',
+        title: `${money0(tightest.room.left)} of bonus-rate room left on ${cardName(tightest.card)}`,
+        detail: `The ${tiers} ${shortDate(tightest.room.resetsOn)}.`,
+        tone: 'info',
+      });
+    }
+  }
+
   const missing = cards.filter((c) => {
-    const kind = cardNotice(c)?.kind;
+    const kind = cardNotice(c, today)?.kind;
     return kind === 'add_details' || kind === 'enable';
   }).length;
   if (missing > 0) {
@@ -113,5 +187,5 @@ export function strategyTips(cards: CardView[], today: string): StrategyTip[] {
     });
   }
 
-  return tips.slice(0, 4);
+  return tips.slice(0, MAX_TIPS);
 }
