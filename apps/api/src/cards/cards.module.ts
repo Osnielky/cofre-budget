@@ -12,6 +12,8 @@ import { CardTerms } from './documents/card-terms.entity';
 import { CardDocumentsService } from './documents/card-documents.service';
 import { CardDocumentsController } from './documents/card-documents.controller';
 import { CardExtractionService } from './documents/card-extraction.service';
+import { CardTermsService } from './documents/card-terms.service';
+import { CardTermsController } from './documents/card-terms.controller';
 import { AnthropicExtractionClient, EXTRACTION_CLIENT } from './documents/extraction.client';
 import { AiUsageModule } from '../ai-agent/ai-usage.module';
 
@@ -21,8 +23,8 @@ import { AiUsageModule } from '../ai-agent/ai-usage.module';
     /* Card extraction meters itself against the Ask Cofre allowance. */
     AiUsageModule,
   ],
-  providers: [CreditCardsService, CardDocumentsService, CardExtractionService, { provide: EXTRACTION_CLIENT, useClass: AnthropicExtractionClient }],
-  controllers: [CardsController, CardDocumentsController],
-  exports: [CreditCardsService, CardDocumentsService],
+  providers: [CreditCardsService, CardDocumentsService, CardExtractionService, CardTermsService, { provide: EXTRACTION_CLIENT, useClass: AnthropicExtractionClient }],
+  controllers: [CardsController, CardDocumentsController, CardTermsController],
+  exports: [CreditCardsService, CardDocumentsService, CardTermsService],
 })
 export class CardsModule {}

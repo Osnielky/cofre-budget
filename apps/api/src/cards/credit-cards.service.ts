@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { PlaidItem } from '../plaid/plaid-item.entity';
 import { Transaction } from '../transactions/transaction.entity';
@@ -11,7 +11,11 @@ import type { CardProfileView, CardView, DebitView, LiabilitiesStatus, PlaidCard
 import { MANUAL_FIELDS, mergePlaidData, mergeSnapshot } from './detail-merge';
 import { validateDetailPatch, validateProfile } from './card-validation';
 import { monthBounds } from '../common/dates/month-bounds';
-import { NO_DOCUMENTS } from './documents/document-types';
+import { NO_DOCUMENTS, type CardDocumentsSummary, type CardTermsInput, type CardTermsView } from './documents/document-types';
+import { CardTerms } from './documents/card-terms.entity';
+import { CardDocumentsService } from './documents/card-documents.service';
+import { applyTermsToDetails } from './documents/terms-merge';
+import { termsView } from './documents/card-terms.service';
 
 export interface PlaidCardReport {
   plaidAccountId: string;
@@ -32,17 +36,29 @@ export class CreditCardsService {
     @InjectRepository(BankAccount) private accounts: Repository<BankAccount>,
     @InjectRepository(PlaidItem) private items: Repository<PlaidItem>,
     @InjectRepository(Transaction) private transactions: Repository<Transaction>,
+    /* Optional so the older tests that build the service by hand keep working. */
+    @Optional() @InjectRepository(CardTerms) private terms?: Repository<CardTerms>,
+    @Optional() private documents?: CardDocumentsService,
   ) {}
 
   async listForUser(userId: string): Promise<CardView[]> {
     const cards = await this.accounts.find({ where: { userId, accountType: 'credit' }, order: { createdAt: 'ASC' } });
     if (cards.length === 0) return [];
-    const items = await this.items.find({ where: { userId } });
+    const ids = cards.map((c) => c.id);
+    const [items, termsRows, summaries] = await Promise.all([
+      this.items.find({ where: { userId } }),
+      this.terms ? this.terms.findBy({ bankAccountId: In(ids) }) : Promise.resolve([] as CardTerms[]),
+      this.documents ? this.documents.summaryFor(ids) : Promise.resolve(new Map<string, CardDocumentsSummary>()),
+    ]);
     const statusByItem = new Map(items.map((i) => [i.id, i.status]));
+    const termsByCard = new Map(termsRows.map((t) => [t.bankAccountId, termsView(t)]));
     const views: CardView[] = [];
     for (const account of cards) {
       const detail = await this.ensureDetail(account);
-      views.push(toView(account, detail, account.plaidItemId ? statusByItem.get(account.plaidItemId) ?? null : null));
+      views.push(toView(account, detail, account.plaidItemId ? statusByItem.get(account.plaidItemId) ?? null : null, {
+        terms: termsByCard.get(account.id) ?? null,
+        documents: summaries.get(account.id) ?? NO_DOCUMENTS,
+      }));
     }
     return views;
   }
@@ -135,6 +151,24 @@ export class CreditCardsService {
     return profileView(await this.profiles.save(profile));
   }
 
+  /** One card with its terms and documents summary. */
+  async getCard(userId: string, accountId: string): Promise<CardView> {
+    const account = await this.ownedCreditAccount(userId, accountId);
+    return this.viewOf(account, await this.ensureDetail(account));
+  }
+
+  /** Confirmed or hand-typed terms change the detail row (limit, promo end, APRs on an
+   *  unsynced card); every written field becomes manual. */
+  async applyTerms(account: BankAccount, terms: CardTermsInput, today: string): Promise<void> {
+    const detail = await this.ensureDetail(account);
+    const { patch, manualFields } = applyTermsToDetails({ liabilitiesStatus: detail.liabilitiesStatus, manualFields: detail.manualFields ?? [] }, terms, today);
+    if (Object.keys(patch).length === 0) return;
+    Object.assign(detail, patch);
+    detail.manualFields = manualFields;
+    detail.manualEditedAt = new Date();
+    await this.details.save(detail);
+  }
+
   private async ownedCreditAccount(userId: string, accountId: string): Promise<BankAccount> {
     const account = await this.accounts.findOneBy({ id: accountId, userId });
     if (!account || account.accountType !== 'credit') throw new NotFoundException('Card not found');
@@ -161,12 +195,22 @@ export class CreditCardsService {
   }
 
   private async viewOf(account: BankAccount, detail: CreditCardDetail): Promise<CardView> {
-    const item = account.plaidItemId ? await this.items.findOneBy({ id: account.plaidItemId }) : null;
-    return toView(account, detail, item?.status ?? null);
+    const [item, termsRow, summaries] = await Promise.all([
+      account.plaidItemId ? this.items.findOneBy({ id: account.plaidItemId }) : Promise.resolve(null),
+      this.terms ? this.terms.findOneBy({ bankAccountId: account.id }) : Promise.resolve(null),
+      this.documents ? this.documents.summaryFor([account.id]) : Promise.resolve(new Map<string, CardDocumentsSummary>()),
+    ]);
+    return toView(account, detail, item?.status ?? null, {
+      terms: termsRow ? termsView(termsRow) : null,
+      documents: summaries.get(account.id) ?? NO_DOCUMENTS,
+    });
   }
 }
 
-function toView(account: BankAccount, d: CreditCardDetail, plaidItemStatus: string | null): CardView {
+type ViewExtras = { terms: CardTermsView | null; documents: CardDocumentsSummary };
+const NO_EXTRAS: ViewExtras = { terms: null, documents: NO_DOCUMENTS };
+
+function toView(account: BankAccount, d: CreditCardDetail, plaidItemStatus: string | null, extras: ViewExtras = NO_EXTRAS): CardView {
   return {
     accountId: account.id,
     bankName: account.bankName,
@@ -194,8 +238,8 @@ function toView(account: BankAccount, d: CreditCardDetail, plaidItemStatus: stri
     manualFields: d.manualFields ?? [],
     liabilitiesSyncedAt: d.liabilitiesSyncedAt ? new Date(d.liabilitiesSyncedAt).toISOString() : null,
     hasBankData: d.plaidData !== null && d.plaidData !== undefined,
-    terms: null,
-    documents: NO_DOCUMENTS,
+    terms: extras.terms,
+    documents: extras.documents,
   };
 }
 

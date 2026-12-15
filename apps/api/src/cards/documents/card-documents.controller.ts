@@ -1,5 +1,5 @@
 import {
-  Controller, Delete, Get, Param, ParseUUIDPipe, Post, Request, Res, UploadedFile, UseGuards, UseInterceptors,
+  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Request, Res, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -9,6 +9,7 @@ import { RequiresPlan } from '../../auth/decorators/require-plan.decorator';
 import { BlockedInDemo } from '../../common/demo/blocked-in-demo.decorator';
 import { CardDocumentsService, UploadedFile as StoredUpload } from './card-documents.service';
 import { CardExtractionService } from './card-extraction.service';
+import { CardTermsService } from './card-terms.service';
 import { ACCEPTED_MIMES, MAX_PDF_BYTES, UNSUPPORTED_TYPE_MESSAGE } from './file-checks';
 
 /* Card documents are Pro+ (the extraction behind them is metered AI). The demo
@@ -17,7 +18,7 @@ import { ACCEPTED_MIMES, MAX_PDF_BYTES, UNSUPPORTED_TYPE_MESSAGE } from './file-
 @RequiresPlan('pro', 'elite')
 @Controller('cards/:accountId/documents')
 export class CardDocumentsController {
-  constructor(private service: CardDocumentsService, private extraction: CardExtractionService) {}
+  constructor(private service: CardDocumentsService, private extraction: CardExtractionService, private terms: CardTermsService) {}
 
   @Get()
   list(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any) {
@@ -60,6 +61,13 @@ export class CardDocumentsController {
     res.set('Content-Disposition', `inline; filename="${asciiName(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
     res.set('Cache-Control', 'private, no-store');
     res.send(data);
+  }
+
+  /** The owner confirmed the review sheet: fold the (possibly edited) terms onto the card. */
+  @Post(':id/confirm')
+  @BlockedInDemo()
+  confirm(@Param('accountId', ParseUUIDPipe) accountId: string, @Param('id', ParseUUIDPipe) id: string, @Request() req: any, @Body() body: unknown) {
+    return this.terms.confirm(req.user.id, accountId, id, body);
   }
 
   @Delete(':id')
