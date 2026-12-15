@@ -4,6 +4,7 @@ import {
 } from 'typeorm';
 import { User } from '../users/user.entity';
 import type { CardGoal, ScoreBand } from './card-types';
+import type { CreditScoreSource } from './documents/document-types';
 
 /* What the card advisor needs to know that Plaid can't tell us. One per user. */
 @Entity('card_profiles')
@@ -36,6 +37,16 @@ export class CardProfile {
 
   @Column({ type: 'varchar', length: 120, nullable: true })
   plannedPurchaseNote: string | null;
+
+  /* From a score letter the owner uploaded; the band is derived from it when set. */
+  @Column({ type: 'integer', nullable: true })
+  creditScore: number | null;
+
+  @Column({ type: 'varchar', nullable: true })
+  creditScoreSource: CreditScoreSource | null;
+
+  @Column({ type: 'date', nullable: true })
+  creditScoreAsOf: string | null;
 
   @CreateDateColumn()
   createdAt: Date;

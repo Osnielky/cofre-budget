@@ -1,5 +1,6 @@
 /* Shapes shared by the cards module's entities, pure helpers and API responses.
    apps/web/src/lib/cards/types.ts mirrors CardView / CardProfileView — keep in sync. */
+import type { CardDocumentsSummary, CardTermsView, CreditScoreSource } from './documents/document-types';
 
 export type AprType = 'purchase' | 'balance_transfer' | 'cash_advance' | 'special';
 
@@ -58,6 +59,9 @@ export interface CardView {
   liabilitiesSyncedAt: string | null;
   /* True when a Plaid snapshot exists, so "Use bank data" can restore it. */
   hasBankData: boolean;
+  /* Confirmed from the card's documents or typed by hand; null until then. */
+  terms: CardTermsView | null;
+  documents: CardDocumentsSummary;
 }
 
 export const CARD_GOALS = ['pay_off_debt', 'cashback', 'travel', 'build_credit'] as const;
@@ -73,6 +77,9 @@ export interface CardProfileView {
   monthlyDebtBudget: number | null;
   plannedPurchaseAmount: number | null;
   plannedPurchaseNote: string | null;
+  creditScore: number | null;
+  creditScoreSource: CreditScoreSource | null;
+  creditScoreAsOf: string | null;
 }
 
 /* A checking account shown as a debit card on /cards. */

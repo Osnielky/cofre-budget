@@ -310,20 +310,23 @@ describe('BillingService.syncFromStripeSubscription', () => {
     });
 
     it('restores the plan and clears the clock when Stripe collects the payment', async () => {
+      // A period end 60 days out — relative to the clock, so the case never ages into the one-interval cap.
+      const farEnd = Math.floor(Date.now() / 1000) + 60 * 86_400;
+      const items = { data: [{ price: { id: 'price_pro_month' }, current_period_end: farEnd }] };
       (service as any).stripe = { invoices: { list: async () => ({ data: [] }) }, subscriptions: {
-        retrieve: async () => fakeSub({ status: 'active', trial_end: null, latest_invoice: { status: 'paid', amount_paid: 499, status_transitions: { paid_at: Math.floor(Date.now() / 1000) } } }),
+        retrieve: async () => fakeSub({ status: 'active', trial_end: null, items, latest_invoice: { status: 'paid', amount_paid: 499, status_transitions: { paid_at: Math.floor(Date.now() / 1000) } } }),
         update: async (_id: string, p: any) => fakeSub({ status: 'trialing', trial_end: p.trial_end, metadata: p.metadata }),
       } };
-      await sync({ status: 'active' });
-      await sync({ status: 'past_due' });
+      await sync({ status: 'active', items });
+      await sync({ status: 'past_due', items });
       await agePastDue(30);
       await service.sweepPastDue();
       expect(await plan()).toBe('free');
-      await sync({ status: 'active' });
+      await sync({ status: 'active', items });
       expect(await plan()).toBe('pro');
       expect((await row()).pastDueSince).toBeNull();
-      // Stripe's own period end (Jan 2027) is already more than a month away, so a 30-hour delay earns nothing extra.
-      expect((await row()).currentPeriodEnd).toEqual(new Date(1_800_000_000 * 1000));
+      // Stripe's own period end is already more than a month away, so a 30-hour delay earns nothing extra.
+      expect((await row()).currentPeriodEnd).toEqual(new Date(farEnd * 1000));
     });
 
     it('a repeat past-due webhook after the grace window does not hand the tier back', async () => {

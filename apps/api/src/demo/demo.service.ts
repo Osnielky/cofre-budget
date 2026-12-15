@@ -25,6 +25,10 @@ import { Subscription } from '../billing/subscription.entity';
 import { NetWorthSnapshot } from '../net-worth-goal/net-worth-snapshot.entity';
 import { CreditCardDetail } from '../cards/credit-card-detail.entity';
 import { CardProfile } from '../cards/card-profile.entity';
+import { CardDocument } from '../cards/documents/card-document.entity';
+import { CardDocumentBlob } from '../cards/documents/card-document-blob.entity';
+import { CardTerms } from '../cards/documents/card-terms.entity';
+import { AiUsageEvent } from '../ai-agent/ai-usage-event.entity';
 import { generateDemoData, type DemoData } from './demo-seed';
 
 /** The permanent demo account the owner uses for videos. Login "Rockefeller" / "demo". */
@@ -155,6 +159,15 @@ export class DemoService implements OnApplicationBootstrap {
       await del(Project, { userId });
       await del(CreditCardDetail, { userId });
       await del(CardProfile, { userId });
+      await del(CardTerms, { userId });
+      await del(AiUsageEvent, { userId });
+      if (has(CardDocument)) {
+        const docIds = (await em.getRepository(CardDocument).findBy({ userId })).map((d) => d.id);
+        if (docIds.length && has(CardDocumentBlob)) {
+          await em.createQueryBuilder().delete().from('card_document_blobs').where('"documentId" IN (:...ids)', { ids: docIds }).execute();
+        }
+        await em.getRepository(CardDocument).delete({ userId });
+      }
       await del(PlaidItem, { userId });
       await del(BankAccount, { userId });
       await del(Category, { userId });

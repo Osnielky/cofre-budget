@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Transaction } from '../transactions/transaction.entity';
 import { Category } from '../categories/category.entity';
 import { Project } from '../projects/project.entity';
@@ -8,6 +8,7 @@ import { ProjectCategory } from '../projects/project-category.entity';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { Budget } from '../budgets/budget.entity';
 import { Debt } from '../debts/debt.entity';
+import { CardDocument } from '../cards/documents/card-document.entity';
 
 export type ResetScope = 'transactions' | 'categories' | 'projects' | 'bankAccounts' | 'budgets' | 'debts';
 
@@ -32,6 +33,7 @@ export class DataResetService {
     @InjectRepository(BankAccount)  private accountRepo: Repository<BankAccount>,
     @InjectRepository(Budget)       private budgetRepo: Repository<Budget>,
     @InjectRepository(Debt)         private debtRepo: Repository<Debt>,
+    private ds: DataSource,
   ) {}
 
   async preview(userId: string, opts: ResetOptions): Promise<ResetResult> {
@@ -104,6 +106,7 @@ export class DataResetService {
     }
 
     if (opts.scope.includes('bankAccounts')) {
+      await this.removeCardDocumentBlobs(userId);
       const accounts = await this.accountRepo.find({ where: { userId } });
       if (accounts.length) await this.accountRepo.remove(accounts);
       deleted.bankAccounts = accounts.length;
@@ -117,5 +120,14 @@ export class DataResetService {
     }
 
     return { deleted };
+  }
+
+  /* Card document rows cascade with their account; the bytes table has no FK, so
+     it is cleared here first (raw SQL, like the demo wipe). */
+  private async removeCardDocumentBlobs(userId: string): Promise<void> {
+    if (!this.ds.hasMetadata(CardDocument)) return;
+    const ids = (await this.ds.getRepository(CardDocument).findBy({ userId })).map((d) => d.id);
+    if (ids.length === 0) return;
+    await this.ds.createQueryBuilder().delete().from('card_document_blobs').where('"documentId" IN (:...ids)', { ids }).execute();
   }
 }

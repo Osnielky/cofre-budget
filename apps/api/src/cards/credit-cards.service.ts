@@ -11,6 +11,7 @@ import type { CardProfileView, CardView, DebitView, LiabilitiesStatus, PlaidCard
 import { MANUAL_FIELDS, mergePlaidData, mergeSnapshot } from './detail-merge';
 import { validateDetailPatch, validateProfile } from './card-validation';
 import { monthBounds } from '../common/dates/month-bounds';
+import { NO_DOCUMENTS } from './documents/document-types';
 
 export interface PlaidCardReport {
   plaidAccountId: string;
@@ -193,6 +194,8 @@ function toView(account: BankAccount, d: CreditCardDetail, plaidItemStatus: stri
     manualFields: d.manualFields ?? [],
     liabilitiesSyncedAt: d.liabilitiesSyncedAt ? new Date(d.liabilitiesSyncedAt).toISOString() : null,
     hasBankData: d.plaidData !== null && d.plaidData !== undefined,
+    terms: null,
+    documents: NO_DOCUMENTS,
   };
 }
 
@@ -204,5 +207,8 @@ function profileView(p: CardProfile): CardProfileView {
     monthlyDebtBudget: num(p.monthlyDebtBudget),
     plannedPurchaseAmount: num(p.plannedPurchaseAmount),
     plannedPurchaseNote: p.plannedPurchaseNote ?? null,
+    creditScore: p.creditScore ?? null,
+    creditScoreSource: p.creditScoreSource ?? null,
+    creditScoreAsOf: p.creditScoreAsOf ?? null,
   };
 }

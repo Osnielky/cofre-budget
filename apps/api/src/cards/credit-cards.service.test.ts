@@ -137,6 +137,7 @@ describe('CreditCardsService', () => {
     expect(saved).toEqual({
       goal: 'cashback', annualFeeOk: true, creditScoreBand: null,
       monthlyDebtBudget: 400, plannedPurchaseAmount: null, plannedPurchaseNote: null,
+      creditScore: null, creditScoreSource: null, creditScoreAsOf: null,
     });
     expect(await service.getProfile('u2')).toBeNull();
   });
