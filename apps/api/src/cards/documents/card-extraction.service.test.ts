@@ -24,6 +24,12 @@ class FakeClient implements ExtractionClient {
   }
 }
 
+/* The background run reads the blob before it calls the client, so a test that
+   holds the client's answer waits until the call has actually been made. */
+async function untilReleased(get: () => unknown): Promise<void> {
+  for (let i = 0; i < 200 && !get(); i++) await new Promise((r) => setTimeout(r, 5));
+}
+
 describe('CardExtractionService', () => {
   let ds: DataSource;
   let conversations: AiUsageService;
@@ -129,8 +135,23 @@ describe('CardExtractionService', () => {
     const again = await service.start(user, docId);
     expect(again.extractionStatus).toBe('pending');
     expect(await conversations.unitsSince(user.id, 'card_extraction', new Date(Date.now() - 60_000))).toBe(EXTRACTION_UNITS);
+    await untilReleased(() => release);
     release();
     await service.whenSettled(docId);
     expect((await documents.get(user.id, docId)).extractionStatus).toBe('done');
+  });
+
+  it('two simultaneous starts claim the document once and charge once', async () => {
+    let release!: () => void;
+    client.answer = () => new Promise<string>((r) => { release = () => r(FIXTURE); });
+    const [a, b] = await Promise.all([service.start(user, docId), service.start(user, docId)]);
+    expect(a.extractionStatus).toBe('pending');
+    expect(b.extractionStatus).toBe('pending');
+    expect(await conversations.unitsSince(user.id, 'card_extraction', new Date(Date.now() - 60_000))).toBe(EXTRACTION_UNITS);
+    await untilReleased(() => release);
+    release();
+    await service.whenSettled(docId);
+    expect(client.calls).toHaveLength(1);
+    expect((await ds.getRepository(CardDocument).findOneByOrFail({ id: docId })).attempts).toBe(1);
   });
 });

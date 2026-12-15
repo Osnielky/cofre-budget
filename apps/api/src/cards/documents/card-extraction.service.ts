@@ -5,7 +5,7 @@ import { AiUsageService } from '../../ai-agent/ai-usage.service';
 import { EXTRACTION_UNITS, messageUsage, usageWindowStart } from '../../ai-agent/ai-usage';
 import { timed } from '../../common/logging/timed';
 import { CardDocument } from './card-document.entity';
-import { CardDocumentsService } from './card-documents.service';
+import { CardDocumentsService, PENDING_TIMEOUT_MS } from './card-documents.service';
 import { CardDocumentView } from './document-types';
 import { AnthropicExtractionClient, EXTRACTION_CLIENT, ExtractionClient } from './extraction.client';
 import { ExtractionParseError, parseExtraction } from './extraction.parse';
@@ -64,13 +64,18 @@ export class CardExtractionService {
     if (current.extractionStatus === 'pending') return current; // already running; never charge twice
 
     await this.assertCanStart(user);
+    /* One conditional UPDATE claims the row: two requests racing here (a double
+       click, two tabs) cannot both pass the "not pending" read above and both
+       charge. A stale pending row (the worker died) is claimable again. */
+    const claim = await this.docs.createQueryBuilder().update(CardDocument)
+      .set({ extractionStatus: 'pending', extractionStartedAt: new Date(), extractionError: null, attempts: () => '"attempts" + 1' })
+      .where('id = :id', { id: row.id })
+      .andWhere('("extractionStatus" != :pending OR "extractionStartedAt" IS NULL OR "extractionStartedAt" < :stale)', {
+        pending: 'pending', stale: new Date(Date.now() - PENDING_TIMEOUT_MS),
+      })
+      .execute();
+    if (!claim.affected) return this.documents.toView((await this.docs.findOneBy({ id: row.id })) ?? row);
     await this.usage.recordUsage(user.id, USAGE_KIND, EXTRACTION_UNITS);
-    await this.docs.update({ id: row.id }, {
-      extractionStatus: 'pending',
-      extractionStartedAt: new Date(),
-      extractionError: null,
-      attempts: row.attempts + 1,
-    });
 
     const run = this.runExtraction(row.id)
       .catch((err) => this.logger.error({ message: 'card extraction crashed', error: String(err?.message ?? err) }))
