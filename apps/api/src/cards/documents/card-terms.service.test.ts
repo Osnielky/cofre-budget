@@ -107,6 +107,15 @@ describe('CardTermsService', () => {
     await expect(service.put(u2, card, { productName: 'x' })).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('put is the owner\'s word: an empty fees list clears the fees and a null credit line clears it', async () => {
+    await service.confirm(u1, card, docId, {});
+    expect((await service.get(u1, card))?.fees.length).toBeGreaterThan(0);
+    const view = await service.put(u1, card, { fees: [], creditLine: null, rates: [{ kind: 'purchase', apr: 22.99, variable: true }] });
+    expect(view.terms?.fees).toEqual([]);
+    expect(view.terms?.creditLine).toBeNull();
+    expect(view.terms?.rates.map((r) => r.apr)).toEqual([22.99]);
+  });
+
   it('setChoiceCategory refuses a card without a choice tier and accepts one of the tier\'s options', async () => {
     await expect(service.setChoiceCategory(u1, card, { category: 'gas' })).rejects.toBeInstanceOf(BadRequestException);
     await service.confirm(u1, card, docId, {});

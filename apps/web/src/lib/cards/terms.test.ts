@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { choiceCategoryOptions, deadlineLabel, describeFee, describeRate, describeRewards, REWARD_CATEGORY_LABELS, termsAsOfLabel } from './terms';
+import { choiceCategoryOptions, deadlineLabel, describeFee, describeRate, describeRewards, rateFor, REWARD_CATEGORY_LABELS, termsAsOfLabel } from './terms';
 import { kitTerms } from './terms.fixture';
 
 const TODAY = '2026-12-15';
@@ -59,6 +59,11 @@ describe('choiceCategoryOptions / termsAsOfLabel / labels', () => {
     expect(choiceCategoryOptions(t.rewards!).map((o) => o.value)).toEqual(['gas', 'online_retail', 'dining', 'travel', 'drugstore', 'home_improvement']);
     expect(choiceCategoryOptions(t.rewards!)[0].label).toBe('Gas & EV charging');
     expect(choiceCategoryOptions({ ...t.rewards!, tiers: [t.rewards!.tiers[1]] })).toEqual([]);
+    const open = { ...t.rewards!, tiers: [{ ...t.rewards!.tiers[0], categories: [] }, t.rewards!.tiers[1]] };
+    expect(choiceCategoryOptions(open).map((o) => o.value)).toHaveLength(10);
+    const chosen = { ...kitTerms({ category: 'online_retail', setOn: '2026-12-01' }), rewards: open };
+    expect(rateFor(chosen, 'online_retail')).toEqual({ rate: 3, tierIndex: 0, viaChoice: true });
+    expect(rateFor(chosen, 'gas').rate).toBe(1);
   });
   it('says where the terms came from', () => {
     expect(termsAsOfLabel(t)).toBe('Terms read on Nov 26, 2026');

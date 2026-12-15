@@ -32,13 +32,13 @@ export class CardTermsService {
     return row ? termsView(row) : null;
   }
 
-  /** Hand-typed terms: every field given becomes manual. */
+  /** Hand-typed terms are the owner's word: the body replaces every field (an empty list
+      or a null clears what a document got wrong), and every field given becomes manual. */
   async put(userId: string, accountId: string, body: unknown): Promise<CardView> {
-    const input = validateTermsInput(body);
+    const next = validateTermsInput(body);
     const account = await this.documents.ownCard(userId, accountId);
     const existing = await this.terms.findOneBy({ bankAccountId: accountId, userId });
-    const { next, manualFields } = mergeTerms(existing ? termsView(existing) : null, input, presentFields(input));
-    await this.save(userId, accountId, existing, next, manualFields, null);
+    await this.save(userId, accountId, existing, next, presentFields(next), null);
     await this.cards.applyTerms(account, next, today());
     return this.cards.getCard(userId, accountId);
   }

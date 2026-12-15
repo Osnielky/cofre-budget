@@ -35,6 +35,14 @@ export function acceptLabel(): string {
   return 'PDF, JPEG or PNG · 20 MB · 60 pages';
 }
 
+/** The one action a stored document row offers: review a finished read, wait, or retry. */
+export function documentAction(doc: { extractionStatus: string; extracted: unknown | null }): 'review' | 'reading' | 'retry' | null {
+  if (doc.extractionStatus === 'pending') return 'reading';
+  if (doc.extractionStatus === 'failed') return 'retry';
+  if (doc.extractionStatus === 'done' && doc.extracted) return 'review';
+  return null;
+}
+
 export function extractionErrorLabel(code: string | null): string {
   switch (code) {
     case 'timeout': return 'Reading this document took too long. Try again, or upload a smaller copy.';

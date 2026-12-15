@@ -5,10 +5,10 @@
    category, the stored documents (open / delete) and the way in — Upload document (Pro+;
    Basic sees the upgrade note) or Edit terms. */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CardDocumentView, CardView } from '@/lib/cards/types';
 import { describeFee, describeRate, describeRewards, termsAsOfLabel, longDate, RATE_KIND_LABELS } from '@/lib/cards/terms';
-import { documentKindLabel, upgradeNote } from '@/lib/cards/documents';
+import { documentAction, documentKindLabel, POLL_MS, upgradeNote } from '@/lib/cards/documents';
 import { useApi } from '@/hooks/useApi';
 import ChoiceCategoryControl from './ChoiceCategoryControl';
 import UploadDocumentSheet from './UploadDocumentSheet';
@@ -46,7 +46,9 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
   );
 }
 
-function DocumentRow({ doc, accountId, onDeleted }: { doc: CardDocumentView; accountId: string; onDeleted: () => void }) {
+function DocumentRow({ doc, accountId, onDeleted, onReview, onChanged }: {
+  doc: CardDocumentView; accountId: string; onDeleted: () => void; onReview: (doc: CardDocumentView) => void; onChanged: () => void;
+}) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   async function remove() {
@@ -55,7 +57,14 @@ function DocumentRow({ doc, accountId, onDeleted }: { doc: CardDocumentView; acc
     setBusy(false);
     if (res?.ok) onDeleted(); else setConfirm(false);
   }
-  const status = doc.extractionStatus === 'pending' ? ' · reading…' : doc.extractionStatus === 'failed' ? ' · not read' : '';
+  async function retry() {
+    setBusy(true);
+    await fetch(`${API}/cards/${accountId}/documents/${doc.id}/extract`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    setBusy(false);
+    onChanged();
+  }
+  const action = documentAction(doc);
+  const status = action === 'reading' ? ' · reading…' : action === 'retry' ? ' · not read' : action === 'review' ? ' · read, not saved yet' : '';
   return (
     <li data-testid="card-document" className="flex items-center gap-2 text-sm min-w-0">
       <span className="min-w-0 flex-1 truncate">
@@ -70,6 +79,13 @@ function DocumentRow({ doc, accountId, onDeleted }: { doc: CardDocumentView; acc
         </span>
       ) : (
         <span className="flex items-center gap-1 shrink-0">
+          {action === 'review' && (
+            <button type="button" data-testid="document-review" onClick={() => onReview(doc)}
+              className="btn-gold text-xs font-semibold px-2.5 py-1 rounded-lg">Review</button>
+          )}
+          {action === 'retry' && (
+            <button type="button" disabled={busy} onClick={retry} className="text-xs font-semibold px-2 py-1 rounded-lg hover:bg-(--color-surface)" style={{ color: 'var(--color-primary)' }}>Try again</button>
+          )}
           <a href={`${API}/cards/${accountId}/documents/${doc.id}/file`} target="_blank" rel="noopener noreferrer"
             className="text-xs font-semibold px-2 py-1 rounded-lg hover:bg-(--color-surface)" style={{ color: 'var(--color-primary)' }}>Open</a>
           <button type="button" onClick={() => setConfirm(true)} aria-label={`Delete ${doc.fileName}`}
@@ -93,6 +109,16 @@ export default function TermsBlock({ card, plan, today, onCardChanged }: Props) 
     onCardChanged(next);
     docs.mutate();
   }
+
+  /* A read that outlives the upload sheet still lands: while any document is being read,
+     refresh the list so its row turns into Review on its own. */
+  const reading = docs.data.some((d) => d.extractionStatus === 'pending');
+  useEffect(() => {
+    if (!reading) return;
+    const t = setInterval(() => docs.mutate(), POLL_MS);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading]);
 
   return (
     <section data-testid="card-terms" className="flex flex-col gap-3 pt-3" style={{ borderTop: '1px solid var(--color-border)' }}>
@@ -167,7 +193,10 @@ export default function TermsBlock({ card, plan, today, onCardChanged }: Props) 
 
       {available && docs.data.length > 0 && (
         <ul className="flex flex-col gap-1.5">
-          {docs.data.map((doc) => <DocumentRow key={doc.id} doc={doc} accountId={card.accountId} onDeleted={() => docs.mutate()} />)}
+          {docs.data.map((doc) => (
+            <DocumentRow key={doc.id} doc={doc} accountId={card.accountId} onDeleted={() => docs.mutate()} onChanged={() => docs.mutate()}
+              onReview={(d) => setReview({ mode: 'confirm', doc: d })} />
+          ))}
         </ul>
       )}
 

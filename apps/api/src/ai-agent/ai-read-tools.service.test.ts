@@ -291,5 +291,21 @@ describe('AiReadToolsService', () => {
       expect('text' in fees && fees.text).toBe('A short text layer');
       expect(await svc.readCardDocument('u2', { documentId: 'd1' })).toEqual({ error: 'not_found' });
     });
+
+    it('readCardDocument with only a card id reads that card\'s newest read document — the model never holds document ids', async () => {
+      const cardDocuments = {
+        list: async (userId: string, accountId: string) => (userId === 'u1' && accountId === grey.id
+          ? [{ id: 'd2', extractionStatus: 'pending' }, { id: 'd1', extractionStatus: 'done' }] : []),
+        own: async (_userId: string, id: string) => {
+          if (id !== 'd1') throw new NotFoundException();
+          return { kind: 'welcome_kit', termsAsOf: '2026-11-26', textLayer: null, digest: [{ section: 'Fees', points: ['Foreign transaction 3%'] }] };
+        },
+      };
+      const svc = makeService({}, {}, { cardDocuments });
+      const out = await svc.readCardDocument('u1', { accountId: grey.id });
+      expect(out).toMatchObject({ kind: 'welcome_kit', termsAsOf: '2026-11-26' });
+      expect(await svc.readCardDocument('u1', { accountId: red.id })).toEqual({ error: 'not_found' });
+      expect(await svc.readCardDocument('u1', {})).toEqual({ error: 'not_found' });
+    });
   });
 });

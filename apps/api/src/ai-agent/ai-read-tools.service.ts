@@ -327,11 +327,18 @@ export class AiReadToolsService {
   }
 
   /** The digest of one uploaded document; a named section narrows it and may add the text layer. */
-  async readCardDocument(userId: string, args: { documentId: string; section?: string }): Promise<CardDocumentDigest> {
+  /** By document id, or by card: the newest document on that card whose read finished. */
+  async readCardDocument(userId: string, args: { documentId?: string; accountId?: string; section?: string }): Promise<CardDocumentDigest> {
     if (!this.cardDocuments) return { error: 'not_found' };
+    let documentId = args.documentId;
+    if (!documentId && args.accountId) {
+      const docs = await this.cardDocuments.list(userId, args.accountId).catch(() => []);
+      documentId = docs.find((d) => d.extractionStatus === 'done')?.id;
+    }
+    if (!documentId) return { error: 'not_found' };
     let row: { kind: DocumentKind; termsAsOf: string | null; digest: DigestSection[] | null; textLayer: string | null };
     try {
-      row = await this.cardDocuments.own(userId, args.documentId);
+      row = await this.cardDocuments.own(userId, documentId);
     } catch (err) {
       if (err instanceof NotFoundException) return { error: 'not_found' };
       throw err;

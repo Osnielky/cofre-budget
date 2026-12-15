@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 /* What a card document upload may be. Pure; the controller's FileInterceptor
  * caps the body at MAX_PDF_BYTES and the service runs this on every file. */
 
@@ -13,6 +14,14 @@ export type UploadKind = 'pdf' | 'image';
 export type UploadCheck = { ok: true; kind: UploadKind } | { ok: false; message: string };
 
 export const UNSUPPORTED_TYPE_MESSAGE = 'Unsupported file type. Save it as a PDF or JPEG first.';
+
+/* multer's fileFilter for the upload route. The rejection must be an HttpException: Nest's
+   multer adapter only maps MulterError messages, and the global filter turns any other
+   Error into a 500 with an error log. */
+export function multerFileFilter(_req: unknown, file: { mimetype?: string }, cb: (error: Error | null, accept: boolean) => void): void {
+  if ((ACCEPTED_MIMES as readonly string[]).includes((file.mimetype || '').toLowerCase())) cb(null, true);
+  else cb(new BadRequestException(UNSUPPORTED_TYPE_MESSAGE), false);
+}
 
 export function checkUpload(file: { mimetype: string; size: number }): UploadCheck {
   const mime = (file.mimetype || '').toLowerCase();

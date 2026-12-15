@@ -78,7 +78,10 @@ export function applyTermsToDetails(
   const promo = earliestIntroEnd(terms.rates, today);
   if (promo) { patch.promoAprEndsOn = promo; manual.add('promoAprEndsOn'); }
 
-  if (detail.liabilitiesStatus !== 'synced' && terms.rates.length > 0) {
+  /* Only a card the bank will never price: `pending` is a sync on its way, and a manual
+     `aprs` would lock its live rate out until "Use bank data". */
+  const neverSynced = detail.liabilitiesStatus === 'manual' || detail.liabilitiesStatus === 'unsupported' || detail.liabilitiesStatus === 'not_consented';
+  if (neverSynced && terms.rates.length > 0) {
     const aprs: CardApr[] = [];
     for (const { kind, type } of GO_TO_KINDS) {
       const first = terms.rates.find((r) => r.kind === kind);

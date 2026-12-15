@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { checkUpload, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_PDF_PAGES } from './file-checks';
+import { BadRequestException } from '@nestjs/common';
+import { describe, it, expect, vi } from 'vitest';
+import { checkUpload, multerFileFilter, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_PDF_PAGES } from './file-checks';
 
 const MB = 1024 * 1024;
 
@@ -25,5 +26,17 @@ describe('checkUpload', () => {
     const r = checkUpload({ mimetype: 'image/heic', size: 100 });
     expect(r.ok === false && r.message).toBe('Unsupported file type. Save it as a PDF or JPEG first.');
     expect(checkUpload({ mimetype: 'text/plain', size: 10 }).ok).toBe(false);
+  });
+});
+
+describe('multerFileFilter', () => {
+  it('rejects an unsupported type with a 400 the exception filter passes through, never a 500', () => {
+    const cb = vi.fn();
+    multerFileFilter({}, { mimetype: 'text/plain' }, cb);
+    expect(cb.mock.calls[0][0]).toBeInstanceOf(BadRequestException);
+    expect(cb.mock.calls[0][1]).toBe(false);
+    const ok = vi.fn();
+    multerFileFilter({}, { mimetype: 'application/pdf' }, ok);
+    expect(ok).toHaveBeenCalledWith(null, true);
   });
 });

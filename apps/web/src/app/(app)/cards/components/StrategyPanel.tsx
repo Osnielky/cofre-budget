@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import type { CardView } from '@/lib/cards/types';
 import type { Transaction } from '@/lib/dashboard/types';
 import { strategyTips, type StrategyTip } from '@/lib/cards/overview';
-import { spendByRewardCategory } from '@/lib/cards/reward-categories';
+import { spendByRewardCategory, spentByTier } from '@/lib/cards/reward-categories';
 import { useApi } from '@/hooks/useApi';
 import { transactionsKey, yearRange } from '@/lib/dashboard/keys';
 import { PANEL, MUTED } from './panel';
@@ -26,7 +26,13 @@ export default function StrategyPanel({ cards, today }: { cards: CardView[]; tod
   const hasTerms = cards.some((c) => c.terms);
   const year = useApi<Transaction[]>(hasTerms ? transactionsKey(from, to) : null, NO_TX);
   const spend = useMemo(() => (hasTerms ? spendByRewardCategory(year.data) : undefined), [hasTerms, year.data]);
-  const tips = strategyTips(cards, today, spend);
+  const byTier = useMemo(() => {
+    if (!hasTerms) return undefined;
+    const out: Record<string, number[]> = {};
+    for (const c of cards) if (c.terms?.rewards) out[c.accountId] = spentByTier(c.terms, year.data, c.accountId, today);
+    return out;
+  }, [hasTerms, cards, year.data, today]);
+  const tips = strategyTips(cards, today, spend, byTier);
   return (
     <section className="rounded-2xl p-5 flex flex-col gap-4 min-w-0" style={PANEL}>
       <div className="flex items-start justify-between gap-3">

@@ -7,7 +7,10 @@ export interface RateHit { rate: number; tierIndex: number | null; viaChoice: bo
 
 /** Does this tier pay on the category today? A choice tier pays only on the owner's pick. */
 function tierPays(terms: CardTermsView, tier: RewardTier, category: RewardCategory): { pays: boolean; viaChoice: boolean } {
-  if (!tier.categories.includes(category)) return { pays: false, viaChoice: false };
+  /* A choice tier that lists no options lets the owner pick any category (the API's
+     setChoiceCategory accepts any pick then; the web mirrors this in rateFor). */
+  const listed = tier.choice && tier.categories.length === 0 ? true : tier.categories.includes(category);
+  if (!listed) return { pays: false, viaChoice: false };
   if (!tier.choice) return { pays: true, viaChoice: false };
   return { pays: terms.choiceCategory?.category === category, viaChoice: true };
 }

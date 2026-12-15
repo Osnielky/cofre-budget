@@ -128,6 +128,18 @@ describe('CardExtractionService', () => {
     expect((await ds.getRepository(CardDocument).findOneByOrFail({ id: docId })).attempts).toBe(2);
   });
 
+  it('a retry after a model error is not charged again — the owner paid for a read that never happened', async () => {
+    client.answer = async () => { throw new Error('overloaded'); };
+    await service.start(user, docId);
+    await service.whenSettled(docId);
+    client.answer = async () => FIXTURE;
+    await service.start(user, docId);
+    await service.whenSettled(docId);
+    expect((await documents.get(user.id, docId)).extractionStatus).toBe('done');
+    expect(await conversations.unitsSince(user.id, 'card_extraction', new Date(Date.now() - 60_000))).toBe(EXTRACTION_UNITS);
+    expect((await ds.getRepository(CardDocument).findOneByOrFail({ id: docId })).attempts).toBe(2);
+  });
+
   it('a second start while one is pending returns the pending view without charging again', async () => {
     let release!: () => void;
     client.answer = () => new Promise<string>((r) => { release = () => r(FIXTURE); });

@@ -70,8 +70,8 @@ export type TipKind = 'utilization' | 'pay_first' | 'due_soon' | 'missing_data' 
 export interface StrategyTip { kind: TipKind; title: string; detail: string; tone: 'good' | 'warn' | 'info' }
 
 const DUE_SOON_DAYS = 7;
-/* A cap with less than this much bonus-rate spend left is worth a tip. */
-const CAP_ROOM_UNDER = 500;
+/* A cap with less than this much bonus-rate spend left is worth a tip (spec: $300). */
+const CAP_ROOM_UNDER = 300;
 const MAX_TIPS = 6;
 
 /* Up to six tips, most useful first. `spendByCategory` (this quarter's spend by reward

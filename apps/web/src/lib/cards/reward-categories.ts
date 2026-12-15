@@ -1,6 +1,7 @@
 /* Mirror of apps/api/src/cards/math/reward-categories.ts — keep the rules identical.
    Maps a budget category's name to the reward category key a card's terms use. */
-import type { RewardCategory } from './types';
+import type { CardTermsView, RewardCategory } from './types';
+import { periodStart, tierLists } from './terms';
 import type { Transaction } from '@/lib/dashboard/types';
 import { inCashFlow } from '@/lib/dashboard/derive';
 
@@ -21,6 +22,27 @@ export function rewardCategoryOf(categoryName: string): RewardCategory {
   const name = (categoryName || '').toLowerCase();
   for (const [key, re] of RULES) if (re.test(name)) return key;
   return 'other';
+}
+
+/** Per reward tier of `terms`: this cap period's money out on the card that the tier pays on
+    (the choice tier only on the chosen category). Mirror of the API's spentByTier in
+    ai-read-tools.service.ts getBestCardFor. A tier without a cap counts its quarter. */
+export function spentByTier(terms: CardTermsView, rows: Transaction[], accountId: string, today: string): number[] {
+  const tiers = terms.rewards?.tiers ?? [];
+  const chosen = terms.choiceCategory?.category ?? null;
+  return tiers.map((tier) => {
+    const from = periodStart(tier.cap?.period ?? 'quarter', today);
+    let sum = 0;
+    for (const t of rows) {
+      const amount = Number(t.amount);
+      if (!(amount < 0) || !inCashFlow(t) || t.bankAccount?.id !== accountId || t.date < from || t.date > today) continue;
+      const key = rewardCategoryOf(t.categoryRef?.name ?? '');
+      if (!tierLists(tier, key)) continue;
+      if (tier.choice && key !== chosen) continue;
+      sum -= amount;
+    }
+    return +sum.toFixed(2);
+  });
 }
 
 /** Money out per reward category (the dashboard's cash-flow rule; income and transfers skipped). */

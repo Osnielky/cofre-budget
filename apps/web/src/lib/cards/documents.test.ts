@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { acceptLabel, documentKindLabel, extractionErrorLabel, needsDownscale, POLL_MS, upgradeNote } from './documents';
+import { acceptLabel, documentAction, documentKindLabel, extractionErrorLabel, needsDownscale, POLL_MS, upgradeNote } from './documents';
 
 describe('documents helpers', () => {
   it('labels document kinds', () => {
@@ -23,6 +23,13 @@ describe('documents helpers', () => {
     });
     expect(acceptLabel()).toBe('PDF, JPEG or PNG · 20 MB · 60 pages');
     expect(POLL_MS).toBe(3000);
+  });
+  it('names the one action a stored document offers', () => {
+    const doc = { extractionStatus: 'done', extracted: { kind: 'welcome_kit' } } as any;
+    expect(documentAction(doc)).toBe('review');
+    expect(documentAction({ ...doc, extracted: null })).toBeNull();
+    expect(documentAction({ extractionStatus: 'pending', extracted: null } as any)).toBe('reading');
+    expect(documentAction({ extractionStatus: 'failed', extracted: null } as any)).toBe('retry');
   });
   it('explains extraction errors in plain words', () => {
     expect(extractionErrorLabel('timeout')).toMatch(/took too long/i);

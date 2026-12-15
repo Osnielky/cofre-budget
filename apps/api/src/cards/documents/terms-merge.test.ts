@@ -63,6 +63,11 @@ describe('earliestIntroEnd', () => {
 });
 
 describe('applyTermsToDetails', () => {
+  it('writes no APRs on a card whose Liabilities sync is still pending — the bank\'s live rate must not be locked out', () => {
+    const { patch } = applyTermsToDetails({ liabilitiesStatus: 'pending', manualFields: [] }, terms, '2026-12-15');
+    expect(patch.aprs).toBeUndefined();
+    expect(patch.creditLimit).toBe(6000);
+  });
   const terms: CardTermsInput = {
     ...empty, creditLine: 6000,
     rates: [

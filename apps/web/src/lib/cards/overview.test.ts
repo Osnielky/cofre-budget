@@ -106,12 +106,12 @@ describe('strategyTips with terms', () => {
     expect(tips.find((t) => t.kind === 'best_card')?.title).toBe('Use Cash Rewards for groceries');
     expect(strategyTips([cash, grocery2], '2026-10-16', { other: 5000 }).some((t) => t.kind === 'best_card')).toBe(false);
   });
-  it('cap_room appears under $500 of room', () => {
-    const tips = strategyTips([cash], '2026-10-16', { groceries: 900, gas: 300 }, { a: [1900, 200] });
+  it('cap_room appears under $300 of room (spec)', () => {
+    const tips = strategyTips([cash], '2026-10-16', { groceries: 900, gas: 300 }, { a: [2100, 200] });
     const room = tips.find((t) => t.kind === 'cap_room');
-    expect(room?.title).toBe('$400 of bonus-rate room left on Cash Rewards');
+    expect(room?.title).toBe('$200 of bonus-rate room left on Cash Rewards');
     expect(room?.detail).toBe('The 3% and 2% tiers reset Jan 1.');
-    expect(strategyTips([cash], '2026-10-16', { groceries: 100 }, { a: [100, 100] }).some((t) => t.kind === 'cap_room')).toBe(false);
+    expect(strategyTips([cash], '2026-10-16', { groceries: 100 }, { a: [1900, 200] }).some((t) => t.kind === 'cap_room')).toBe(false);
   });
   it('deadline tip is the soonest', () => {
     const tips = strategyTips([cash, grocery2], '2026-10-16');

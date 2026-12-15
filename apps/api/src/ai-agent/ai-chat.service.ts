@@ -173,14 +173,14 @@ export class AiChatService {
       }),
       betaTool({
         name: 'read_card_document',
-        description: 'A condensed digest of one uploaded card document (ids from get_credit_cards → documents) for questions the terms do not cover.',
+        description: 'A condensed digest of an uploaded card document for questions the terms do not cover. Pass the card\'s accountId (from get_credit_cards; the card must show documents > 0) to read its newest document.',
         inputSchema: {
           type: 'object',
           properties: {
-            documentId: { type: 'string' },
+            accountId: { type: 'string', description: 'The card whose newest document to read' },
+            documentId: { type: 'string', description: 'A specific document id, when known' },
             section: { type: 'string', description: 'Only the sections whose heading contains this (e.g. "fees")' },
           },
-          required: ['documentId'],
         },
         run: async (args) => JSON.stringify(await this.readTools.readCardDocument(userId, args as any)),
       }),

@@ -10,7 +10,7 @@ import { BlockedInDemo } from '../../common/demo/blocked-in-demo.decorator';
 import { CardDocumentsService, UploadedFile as StoredUpload } from './card-documents.service';
 import { CardExtractionService } from './card-extraction.service';
 import { CardTermsService } from './card-terms.service';
-import { ACCEPTED_MIMES, MAX_PDF_BYTES, UNSUPPORTED_TYPE_MESSAGE } from './file-checks';
+import { MAX_PDF_BYTES, multerFileFilter } from './file-checks';
 
 /* Card documents are Pro+ (the extraction behind them is metered AI). The demo
  * account can read what the seed gave it, never upload or delete. */
@@ -29,10 +29,7 @@ export class CardDocumentsController {
   @BlockedInDemo()
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: MAX_PDF_BYTES, files: 1 },
-    fileFilter: (_req, file, cb) => {
-      if ((ACCEPTED_MIMES as readonly string[]).includes((file.mimetype || '').toLowerCase())) cb(null, true);
-      else cb(Object.assign(new Error(UNSUPPORTED_TYPE_MESSAGE), { status: 400 }) as any, false);
-    },
+    fileFilter: multerFileFilter,
   }))
   async upload(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any, @UploadedFile() file?: StoredUpload) {
     /* The allowance is checked before the bytes are kept, so a blocked upload leaves no

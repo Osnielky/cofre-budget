@@ -116,7 +116,15 @@ export function deadlineLabel(d: Deadline, introApr = 0): string {
 
 export function choiceCategoryOptions(rw: RewardsTerms): { value: RewardCategory; label: string }[] {
   const tier = rw.tiers.find((t) => t.choice);
-  return tier ? tier.categories.map((value) => ({ value, label: REWARD_CATEGORY_LABELS[value] })) : [];
+  if (!tier) return [];
+  /* A choice tier that lists no options lets the owner pick any category (API rule). */
+  const values = tier.categories.length > 0 ? tier.categories : (Object.keys(REWARD_CATEGORY_LABELS) as RewardCategory[]).filter((c) => c !== 'other');
+  return values.map((value) => ({ value, label: REWARD_CATEGORY_LABELS[value] }));
+}
+
+/** Does this tier cover the category? A choice tier with no listed options covers any. */
+export function tierLists(tier: { choice: boolean; categories: RewardCategory[] }, category: RewardCategory): boolean {
+  return tier.choice && tier.categories.length === 0 ? true : tier.categories.includes(category);
 }
 
 export function termsAsOfLabel(t: CardTermsView): string {
@@ -130,7 +138,7 @@ export function rateFor(terms: CardTermsView, category: RewardCategory): { rate:
   if (!rw) return { rate: 0, tierIndex: null, viaChoice: false };
   let best = { rate: rw.base.rate, tierIndex: null as number | null, viaChoice: false };
   rw.tiers.forEach((tier, i) => {
-    if (!tier.categories.includes(category)) return;
+    if (!tierLists(tier, category)) return;
     const pays = tier.choice ? terms.choiceCategory?.category === category : true;
     if (pays && tier.rate > best.rate) best = { rate: tier.rate, tierIndex: i, viaChoice: tier.choice };
   });
@@ -145,6 +153,14 @@ export function quarterResetsOn(today: string): string {
   const [y, m] = today.split('-').map(Number);
   const endM = Math.floor((m - 1) / 3) * 3 + 3;
   return endM === 12 ? `${y + 1}-01-01` : `${y}-${String(endM + 1).padStart(2, '0')}-01`;
+}
+
+/** First day of the cap period that holds `today`. */
+export function periodStart(period: 'quarter' | 'year' | 'month', today: string): string {
+  const [y, m] = today.split('-').map(Number);
+  if (period === 'year') return `${y}-01-01`;
+  const startM = period === 'quarter' ? Math.floor((m - 1) / 3) * 3 + 1 : m;
+  return `${y}-${String(startM).padStart(2, '0')}-01`;
 }
 
 export function periodResetsOn(period: 'quarter' | 'year' | 'month', today: string): string {

@@ -11,6 +11,11 @@ describe('rewardRateFor', () => {
     expect(rewardRateFor(chosen, 'gas', TODAY)).toEqual({ rate: 1, tierIndex: null, viaChoice: false });
     expect(rewardRateFor(kitTerms(), 'gas', TODAY)).toEqual({ rate: 1, tierIndex: null, viaChoice: false });
   });
+  it('a choice tier that lists no categories pays on whatever the owner picked', () => {
+    const open: CardTermsView = { ...chosen, rewards: { ...chosen.rewards!, tiers: [{ ...chosen.rewards!.tiers[0], categories: [] }, chosen.rewards!.tiers[1]] } };
+    expect(rewardRateFor(open, 'online_retail', TODAY)).toEqual({ rate: 3, tierIndex: 0, viaChoice: true });
+    expect(rewardRateFor(open, 'gas', TODAY)).toEqual({ rate: 1, tierIndex: null, viaChoice: false });
+  });
   it('returns 2 for groceries', () => {
     expect(rewardRateFor(chosen, 'groceries', TODAY)).toEqual({ rate: 2, tierIndex: 1, viaChoice: false });
     expect(rewardRateFor(chosen, 'other', TODAY)).toEqual({ rate: 1, tierIndex: null, viaChoice: false });
