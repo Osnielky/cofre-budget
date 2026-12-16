@@ -16,6 +16,9 @@ import { CardTerms } from './documents/card-terms.entity';
 import { CardDocumentsService } from './documents/card-documents.service';
 import { applyTermsToDetails } from './documents/terms-merge';
 import { termsView } from './documents/terms-view';
+import { AccountBalanceSnapshot } from '../bank-accounts/account-balance-snapshot.entity';
+import { bucketMonths, monthKeys, rangeFor, type CardActivity } from './activity';
+import { todayKey } from '../bank-accounts/balance-history.service';
 
 export interface PlaidCardReport {
   plaidAccountId: string;
@@ -39,7 +42,42 @@ export class CreditCardsService {
     /* Optional so the older tests that build the service by hand keep working. */
     @Optional() @InjectRepository(CardTerms) private terms?: Repository<CardTerms>,
     @Optional() private documents?: CardDocumentsService,
+    @Optional() @InjectRepository(AccountBalanceSnapshot) private snapshots?: Repository<AccountBalanceSnapshot>,
   ) {}
+
+  /** Months of spending / payments on a credit or checking account plus its daily balance
+   *  snapshots — the chart on /cards. 404 unless the account is the caller's and a card. */
+  async activityFor(userId: string, accountId: string, months: number, today: string = todayKey()): Promise<CardActivity> {
+    const account = await this.accounts.findOneBy({ id: accountId, userId });
+    if (!account || (account.accountType !== 'credit' && account.accountType !== 'checking')) throw new NotFoundException('Card not found');
+    const kind = account.accountType as 'credit' | 'checking';
+    const { from, to } = rangeFor(today, months);
+    const rows = await this.transactions.createQueryBuilder('tx')
+      .leftJoinAndSelect('tx.categoryRef', 'categoryRef')
+      .where('tx.userId = :userId', { userId })
+      .andWhere('tx.bankAccountId = :accountId', { accountId })
+      .andWhere('tx.isSplitParent = :split', { split: false })
+      .andWhere('tx.date >= :from AND tx.date <= :to', { from, to })
+      .getMany();
+    const counted = kind === 'checking'
+      ? rows.filter((t) => isCashFlowTx({ date: t.date, amount: t.amount, debtId: t.debtId ?? null, categoryType: t.categoryRef?.type ?? null, accountType: 'checking' }))
+      : rows;
+    const snaps = this.snapshots
+      ? await this.snapshots.find({ where: { bankAccountId: accountId }, order: { date: 'ASC' } })
+      : [];
+    const balances = snaps
+      .filter((s) => s.date >= from && s.date <= to)
+      .map((s) => ({ date: s.date, balance: kind === 'credit' ? Math.abs(Number(s.balance)) : Number(s.balance) }));
+    const creditLimit = kind === 'credit' ? num((await this.ensureDetail(account)).creditLimit) : null;
+    return {
+      accountId,
+      from,
+      to,
+      months: bucketMonths(counted.map((t) => ({ date: t.date, amount: Number(t.amount) })), monthKeys(from, to), kind),
+      balances,
+      creditLimit,
+    };
+  }
 
   async listForUser(userId: string): Promise<CardView[]> {
     const cards = await this.accounts.find({ where: { userId, accountType: 'credit' }, order: { createdAt: 'ASC' } });
@@ -92,6 +130,9 @@ export class CreditCardsService {
       spentThisMonth: Math.round((spent.get(a.id) ?? 0) * 100) / 100,
       provider: a.provider === 'plaid' ? 'plaid' : 'manual',
       plaidItemStatus: a.plaidItemId ? statusByItem.get(a.plaidItemId) ?? null : null,
+      closedOn: a.closedOn ?? null,
+      closedSource: (a.closedSource as 'manual' | 'bank' | null) ?? null,
+      missingFromBankSince: a.missingFromBankSince ?? null,
     }));
   }
 
@@ -222,6 +263,9 @@ function toView(account: BankAccount, d: CreditCardDetail, plaidItemStatus: stri
     provider: account.provider === 'plaid' ? 'plaid' : 'manual',
     plaidItemId: account.plaidItemId ?? null,
     plaidItemStatus,
+    closedOn: account.closedOn ?? null,
+    closedSource: (account.closedSource as 'manual' | 'bank' | null) ?? null,
+    missingFromBankSince: account.missingFromBankSince ?? null,
     creditLimit: num(d.creditLimit),
     officialName: d.officialName,
     aprs: d.aprs ?? [],

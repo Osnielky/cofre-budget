@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Request, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreditCardsService } from './credit-cards.service';
 
@@ -26,6 +26,12 @@ export class CardsController {
   @Put('profile')
   saveProfile(@Request() req: any, @Body() body: unknown) {
     return this.service.saveProfile(req.user.id, body);
+  }
+
+  /* Months of spent / paid plus balance snapshots for the card's chart (credit or checking). */
+  @Get(':accountId/activity')
+  activity(@Param('accountId', ParseUUIDPipe) accountId: string, @Request() req: any, @Query('months') months?: string) {
+    return this.service.activityFor(req.user.id, accountId, Number(months) || 12);
   }
 
   @Patch(':accountId')

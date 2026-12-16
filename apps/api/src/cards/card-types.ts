@@ -62,6 +62,11 @@ export interface CardView {
   /* Confirmed from the card's documents or typed by hand; null until then. */
   terms: CardTermsView | null;
   documents: CardDocumentsSummary;
+  /* Closure (bank-accounts/closure.ts): the day the owner closed it, who said so, and the
+     first day the bank's list lacked it (open cards only). */
+  closedOn: string | null;
+  closedSource: 'manual' | 'bank' | null;
+  missingFromBankSince: string | null;
 }
 
 export const CARD_GOALS = ['pay_off_debt', 'cashback', 'travel', 'build_credit'] as const;
@@ -94,4 +99,7 @@ export interface DebitView {
   spentThisMonth: number;
   provider: 'manual' | 'plaid';
   plaidItemStatus: string | null;
+  closedOn: string | null;
+  closedSource: 'manual' | 'bank' | null;
+  missingFromBankSince: string | null;
 }
