@@ -7,7 +7,7 @@ export const MISSING_DAYS = 7;
 
 export type ClosedSource = 'manual' | 'bank';
 
-export function isClosed(a: { closedOn: string | null | undefined }): boolean {
+export function isClosed(a: { closedOn?: string | null }): boolean {
   return a.closedOn !== null && a.closedOn !== undefined;
 }
 

@@ -17,6 +17,9 @@ import BankLogo from '@/components/BankLogo';
 import AccountTypeIcon from '@/components/AccountTypeIcon';
 import type { PreviewExchangeResult } from '@/components/PlaidMergeReviewModal';
 import { ACCOUNT_TYPES, ACCOUNT_GROUPS, isLiability } from '@/lib/accountTypes';
+import { groupAccountsByBank, settingsTotals } from '@/lib/settings/bankGroups';
+import { closedLabel, closurePrompt } from '@/lib/accounts/closure';
+import CloseAccountSheet from '@/components/accounts/CloseAccountSheet';
 import { connectBankError, InstitutionLimitError } from '@/lib/connect-bank-error';
 
 /* One panel shows at a time, so each panel body and modal is its own chunk and
@@ -54,6 +57,10 @@ interface BankAccount {
   investmentsStatus?: string | null;
   /** Plaid reported an account at this bank that the connection does not carry yet. */
   plaidNewAccounts?: boolean;
+  /* Closure (lib/accounts/closure.ts): set when the owner closed it; the bank-missing stamp drives the prompt. */
+  closedOn?: string | null;
+  closedSource?: 'manual' | 'bank' | null;
+  missingFromBankSince?: string | null;
   last4?: string | null;
   txCount?: number;
 }
@@ -240,7 +247,7 @@ function SettingsPageInner() {
   const [showResetModal, setShowResetModal] = useState(false);
 
   useEffect(() => {
-    fetch(`${API}/bank-accounts`, { credentials: 'include' })
+    fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' })
       .then((r) => r.json()).then(setAccounts)
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -345,14 +352,14 @@ function SettingsPageInner() {
         const completeRes = await fetch(`${API}/plaid/add-accounts/${reconnectItemId}/complete`, { method: 'POST', credentials: 'include' });
         if (!completeRes.ok) throw new Error();
         const body = await completeRes.json().catch(() => ({ added: [] }));
-        const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+        const res = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' });
         const data = await res.json();
         setAccounts(Array.isArray(data) ? data : []);
         setResyncNotice(addAccountsNotice(Array.isArray(body?.added) ? body.added : [], addAccountsBank.current || 'the bank'));
       } else if (linkMode === 'investments' && reconnectItemId) {
         const completeRes = await fetch(`${API}/plaid/investments/${reconnectItemId}/complete`, { method: 'POST', credentials: 'include' });
         const body = completeRes.ok ? await completeRes.json().catch(() => null) : null;
-        const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+        const res = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' });
         const data = await res.json();
         setAccounts(Array.isArray(data) ? data : []);
         setResyncNotice(
@@ -365,7 +372,7 @@ function SettingsPageInner() {
         if (!completeRes.ok) throw new Error();
         const { status } = await completeRes.json();
         if (status !== 'active') throw new Error();
-        const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+        const res = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' });
         const data = await res.json();
         setAccounts(Array.isArray(data) ? data : []);
       } else {
@@ -519,7 +526,7 @@ function SettingsPageInner() {
     setSyncingId(account.id);
     try {
       await fetch(`${API}/plaid/sync/${account.plaidItemId}`, { method: 'POST', credentials: 'include' });
-      const res = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+      const res = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' });
       const data = await res.json();
       setAccounts(Array.isArray(data) ? data : []);
     } finally { setSyncingId(null); }
@@ -544,42 +551,64 @@ function SettingsPageInner() {
           ? `${bankName}: ${counts.added} missing transaction${counts.added === 1 ? '' : 's'} brought back (${counts.modified} already here).`
           : `${bankName}: Plaid has nothing this account is missing. ${counts.modified} transaction${counts.modified === 1 ? '' : 's'} checked.`,
       );
-      const list = await fetch(`${API}/bank-accounts`, { credentials: 'include' });
+      const list = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' });
       const data = await list.json();
       setAccounts(Array.isArray(data) ? data : []);
     } finally { setSyncingId(null); }
   }
 
   /* One group per bank, shared by the phone list and the desktop grid. */
-  const bankGroups = useMemo(() => {
-    const m = new Map<string, BankAccount[]>();
-    for (const a of accounts) { const l = m.get(a.bankName); if (l) l.push(a); else m.set(a.bankName, [a]); }
-    return Array.from(m, ([bankName, list]) => {
-      const first = list[0];
-      const color = first.color || (TYPE_META[first.accountType] ?? TYPE_META.checking).accent;
-      const connected = list.filter((a) => a.provider === 'plaid');
-      const broken = connected.find((a) => a.plaidStatus === 'error') ?? null;
-      const syncable = connected.filter((a) => a.plaidItemId && a.plaidStatus !== 'error');
-      /* Plaid's "new accounts available" webhook flagged this bank's connection. */
-      const newAccounts = !broken && syncable.some((a) => a.plaidNewAccounts);
-      return { bankName, list, first, color, connected, broken, syncable, newAccounts };
-    });
-  }, [accounts]);
+  /* One card per bank; closed accounts sit in each group's `closed` list (lib/settings/bankGroups.ts). */
+  const bankGroups = useMemo(
+    () => groupAccountsByBank(accounts, (a) => (TYPE_META[a.accountType] ?? TYPE_META.checking).accent),
+    [accounts],
+  );
 
-  /* Summary strip. USD only — a non-USD account is listed but not summed. */
-  const totals = useMemo(() => {
-    let assets = 0, owed = 0;
-    for (const a of accounts) {
-      if (a.currency !== 'USD') continue;
-      const b = Number(a.balance);
-      if (isLiability(a.accountType)) { if (b > 0) owed += b; } else assets += b;
-    }
-    return {
-      assets, owed, net: assets - owed,
-      synced: accounts.filter((a) => a.provider === 'plaid' && a.plaidStatus !== 'error').length,
-      broken: accounts.filter((a) => a.plaidStatus === 'error').length,
-    };
-  }, [accounts]);
+  /* Summary strip. USD only, open accounts only — a non-USD account is listed but not summed. */
+  const totals = useMemo(() => settingsTotals(accounts, isLiability), [accounts]);
+
+  /* Mark as closed / Reopen / the "did you close it?" answers. The list is re-read after each. */
+  const todayLocal = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  const [closingAccount, setClosingAccount] = useState<{ account: BankAccount; source: 'manual' | 'bank' } | null>(null);
+  const [closingBusy, setClosingBusy] = useState(false);
+  const [closingError, setClosingError] = useState<string | null>(null);
+  const reloadAccounts = useCallback(async () => {
+    const res = await fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (Array.isArray(data)) setAccounts(data);
+  }, []);
+  async function patchClosure(id: string, body: { closedOn: string | null; source?: 'manual' | 'bank' }): Promise<string | null> {
+    const res = await fetch(`${API}/bank-accounts/${id}/closure`, {
+      method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).catch(() => null);
+    if (res?.ok) return null;
+    const msg = await res?.json().then((j: { message?: string | string[] }) => (Array.isArray(j.message) ? j.message[0] : j.message)).catch(() => undefined);
+    return msg || 'Could not save. Try again in a moment.';
+  }
+  async function confirmClose(closedOn: string) {
+    if (!closingAccount) return;
+    setClosingBusy(true); setClosingError(null);
+    const err = await patchClosure(closingAccount.account.id, { closedOn, source: closingAccount.source });
+    setClosingBusy(false);
+    if (err) { setClosingError(err); return; }
+    setClosingAccount(null);
+    setExpandedId(null);
+    await reloadAccounts();
+  }
+  async function reopenAccount(account: BankAccount) {
+    setError('');
+    const err = await patchClosure(account.id, { closedOn: null });
+    if (err) { setError(err); return; }
+    await reloadAccounts();
+  }
+  async function stillOpenAccount(account: BankAccount) {
+    setError('');
+    const res = await fetch(`${API}/bank-accounts/${account.id}/still-open`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    if (!res?.ok) { setError('Could not save. Try again in a moment.'); return; }
+    await reloadAccounts();
+  }
+  const closedRowLine = (a: BankAccount) => (a.closedOn ? closedLabel(a.closedOn, a.closedSource ?? null) : 'Closed');
+  const flagged = (a: BankAccount) => closurePrompt({ provider: a.provider, closedOn: a.closedOn ?? null, missingFromBankSince: a.missingFromBankSince ?? null }, todayLocal);
 
   /* The strip inside a section with several panels; short labels below sm. */
   const panelItems = section.panels.map((p) => ({
@@ -712,7 +741,7 @@ function SettingsPageInner() {
                       color: totals.broken ? 'var(--color-rose)' : undefined,
                       sub: totals.broken
                         ? `${totals.broken} account${totals.broken === 1 ? '' : 's'} need${totals.broken === 1 ? 's' : ''} reconnect`
-                        : `${totals.synced} synced · ${accounts.length - totals.synced} manual`,
+                        : `${totals.synced} synced · ${totals.open - totals.synced} manual`,
                     },
                   ].map((t) => <StatTile key={t.label} size="sm" label={t.label} value={t.value} valueTone={t.color} sub={t.sub} />)}
                 </div>
@@ -1003,7 +1032,7 @@ function SettingsPageInner() {
                 {/* ── Phones: one card per bank — header (logo, name, status, sync), then a slim
                     row per account that expands on tap to show its actions. ── */}
                 <div className="sm:hidden flex flex-col gap-3">
-                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable, newAccounts }) => {
+                  {bankGroups.map(({ bankName, list, closed, countLabel, first, color, connected, broken, syncable, newAccounts }) => {
                     const syncingGroup = list.some((a) => a.id === syncingId);
                     const statusColor = broken ? 'var(--color-rose)' : newAccounts ? 'var(--color-amber)' : connected.length ? 'var(--color-green)' : 'var(--color-text-muted)';
                     return (
@@ -1015,7 +1044,7 @@ function SettingsPageInner() {
                             <p className="font-bold text-sm truncate" style={{ color: 'var(--color-text-primary)' }}>{bankName}</p>
                             <p className="text-fine font-semibold flex items-center gap-1.5" style={{ color: statusColor }}>
                               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'currentColor' }} />
-                              {list.length} account{list.length === 1 ? '' : 's'} · {broken ? 'Needs reconnect' : newAccounts ? 'New account at this bank' : connected.length ? 'Synced' : 'Manual'}
+                              {countLabel} · {broken ? 'Needs reconnect' : newAccounts ? 'New account at this bank' : connected.length ? 'Synced' : 'Manual'}
                             </p>
                           </div>
                           {broken ? (
@@ -1080,6 +1109,9 @@ function SettingsPageInner() {
                                     <p className="text-fine font-semibold mt-0.5" style={{ color: 'var(--color-amber)' }}>Set how much cash you have → tap, then Edit</p>
                                   )}
                                   <InvestmentsHint account={account} connecting={connecting} onEnable={() => openInvestments(account)} compact />
+                                  {flagged(account) && (
+                                    <p className="text-fine font-semibold mt-0.5" style={{ color: 'var(--color-amber)' }} data-testid="maybe-closed-line">Your bank stopped listing this account. Did you close it? → tap to answer</p>
+                                  )}
                                 </div>
                                 <div className="text-right shrink-0">
                                   <p className="font-black text-sm tabular-nums" style={{ color: owed ? 'var(--color-rose)' : 'var(--color-text-primary)' }}>
@@ -1098,6 +1130,18 @@ function SettingsPageInner() {
                                     style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}><EditIcon /> Edit</button>
                                   <button onClick={() => setImportAccount(account)} className={chip}
                                     style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}><UploadIcon /> Import CSV</button>
+                                  {flagged(account) && (
+                                    <>
+                                      <button onClick={() => setClosingAccount({ account, source: 'bank' })} className={chip} data-testid="confirm-closed"
+                                        style={{ color: 'var(--color-amber)', border: '1px solid color-mix(in srgb, var(--color-amber) 45%, transparent)' }}>Yes, closed</button>
+                                      <button onClick={() => stillOpenAccount(account)} className={chip} data-testid="still-open"
+                                        style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Still open</button>
+                                    </>
+                                  )}
+                                  {!flagged(account) && (
+                                    <button onClick={() => setClosingAccount({ account, source: 'manual' })} className={chip} data-testid="mark-closed"
+                                      style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}><ClosedIcon /> Mark as closed</button>
+                                  )}
                                   {isConnected && (account.plaidStatus === 'error' ? (
                                     <button onClick={() => openReconnect(account)} disabled={connecting} className={chip}
                                       style={{ color: 'var(--color-rose)', border: '1px solid color-mix(in srgb, var(--color-rose) 35%, transparent)' }}>Reconnect</button>
@@ -1116,6 +1160,29 @@ function SettingsPageInner() {
                             </div>
                           );
                         })}
+                        {closed.length > 0 && (
+                          <div data-testid="closed-accounts" style={{ borderTop: '1px solid var(--color-border)' }}>
+                            <p className="text-fine font-bold uppercase tracking-[0.14em] px-3 pt-2.5" style={{ color: 'var(--color-text-muted)' }}>Closed</p>
+                            {closed.map((account) => {
+                              const meta = TYPE_META[account.accountType as AccountType] ?? TYPE_META.checking;
+                              const balance = Number(account.balance);
+                              return (
+                                <div key={account.id} className="flex items-center gap-3 px-3 py-2.5 opacity-60" data-testid="closed-account-row">
+                                  <span className="w-1 h-8 rounded-full shrink-0" style={{ background: meta.accent }} />
+                                  <div className="flex-1 min-w-0">
+                                    <p className="font-semibold text-[13px] truncate" style={{ color: 'var(--color-text-primary)' }}>{account.accountName}</p>
+                                    <p className="text-fine truncate" style={{ color: 'var(--color-text-muted)' }}>{closedRowLine(account)}</p>
+                                  </div>
+                                  <p className="font-black text-sm tabular-nums shrink-0" style={{ color: 'var(--color-text-muted)' }}>
+                                    {account.currency === 'USD' ? '$' : `${account.currency} `}{Math.abs(balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                  </p>
+                                  <button onClick={() => reopenAccount(account)} className="px-2.5 h-8 rounded-lg text-fine font-semibold shrink-0" data-testid="reopen-account"
+                                    style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Reopen</button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1125,7 +1192,7 @@ function SettingsPageInner() {
                     header (logo, name, status, net, bank-level sync / reconnect), then
                     a ledger row per account with its actions. ── */}
                 <div className="hidden sm:grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 items-start">
-                  {bankGroups.map(({ bankName, list, first, color, connected, broken, syncable, newAccounts }) => {
+                  {bankGroups.map(({ bankName, list, closed, countLabel, first, color, connected, broken, syncable, newAccounts }) => {
                     const syncingGroup = list.some((a) => a.id === syncingId);
                     const allUsd = list.every((a) => a.currency === 'USD');
                     const groupNet = list.reduce((sum, a) => sum + (isLiability(a.accountType) ? -Number(a.balance) : Number(a.balance)), 0);
@@ -1143,7 +1210,7 @@ function SettingsPageInner() {
                             <p className="font-bold text-sm truncate" style={{ color: 'var(--color-text-primary)' }}>{bankName}</p>
                             <p className="text-fine font-semibold flex items-center gap-1.5" style={{ color: status.color }}>
                               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'currentColor' }} />
-                              {list.length} account{list.length === 1 ? '' : 's'} · {status.label}
+                              {countLabel} · {status.label}
                             </p>
                           </div>
                           {allUsd && list.length > 1 && (
@@ -1220,6 +1287,13 @@ function SettingsPageInner() {
                                     </button>
                                   )}
                                   <InvestmentsHint account={account} connecting={connecting} onEnable={() => openInvestments(account)} />
+                                  {flagged(account) && (
+                                    <p className="text-fine mt-1 flex flex-wrap items-center gap-x-2" data-testid="maybe-closed-line" style={{ color: 'var(--color-text-secondary)' }}>
+                                      <span style={{ color: 'var(--color-amber)' }}>Your bank stopped listing this account on {account.missingFromBankSince}. Did you close it?</span>
+                                      <button type="button" onClick={() => setClosingAccount({ account, source: 'bank' })} className="font-semibold underline" data-testid="confirm-closed" style={{ color: 'var(--color-primary)' }}>Yes, closed</button>
+                                      <button type="button" onClick={() => stillOpenAccount(account)} className="font-semibold underline" data-testid="still-open">Still open</button>
+                                    </p>
+                                  )}
                                 </div>
                                 <div className="text-right shrink-0">
                                   <p className="font-black text-[15px] tabular-nums" style={{ color: owed ? 'var(--color-rose)' : 'var(--color-text-primary)' }}>
@@ -1235,6 +1309,10 @@ function SettingsPageInner() {
                                   <button onClick={() => setImportAccount(account)} className={`${iconBtn} hover:bg-[var(--color-elevated)]`}
                                     title="Import CSV" aria-label={`Import CSV into ${account.accountName}`} style={{ color: 'var(--color-text-secondary)' }}>
                                     <UploadIcon />
+                                  </button>
+                                  <button onClick={() => setClosingAccount({ account, source: 'manual' })} className={`${iconBtn} hover:bg-[var(--color-elevated)]`} data-testid="mark-closed"
+                                    title="Mark as closed" aria-label={`Mark ${account.accountName} as closed`} style={{ color: 'var(--color-text-secondary)' }}>
+                                    <ClosedIcon />
                                   </button>
                                   {isConnected && (account.plaidStatus === 'error' ? (
                                     <button onClick={() => openReconnect(account)} disabled={connecting}
@@ -1257,6 +1335,30 @@ function SettingsPageInner() {
                             );
                           })}
                         </ul>
+                        {closed.length > 0 && (
+                          <div data-testid="closed-accounts" style={{ borderTop: '1px solid var(--color-border)' }}>
+                            <p className="text-fine font-bold uppercase tracking-[0.14em] px-4 pt-2.5" style={{ color: 'var(--color-text-muted)' }}>Closed</p>
+                            <ul className="flex flex-col">
+                              {closed.map((account) => {
+                                const meta = TYPE_META[account.accountType as AccountType] ?? TYPE_META.checking;
+                                return (
+                                  <li key={account.id} className="flex items-center gap-3 px-4 py-2.5 opacity-60 hover:opacity-100 transition-opacity" data-testid="closed-account-row">
+                                    <span className="w-1 h-9 rounded-full shrink-0" style={{ background: meta.accent }} />
+                                    <div className="flex-1 min-w-0">
+                                      <p className="font-semibold text-[13px] truncate" style={{ color: 'var(--color-text-primary)' }}>{account.accountName}</p>
+                                      <p className="text-fine truncate" style={{ color: 'var(--color-text-muted)' }}>
+                                        {meta.label}{account.last4 ? ` ···${account.last4}` : ''} · {closedRowLine(account)}
+                                      </p>
+                                    </div>
+                                    <p className="font-black text-[15px] tabular-nums shrink-0" style={{ color: 'var(--color-text-muted)' }}>{money(Math.abs(Number(account.balance)), account.currency)}</p>
+                                    <button onClick={() => reopenAccount(account)} className="px-2.5 h-7 rounded-lg text-fine font-semibold shrink-0 hover:bg-[var(--color-elevated)]" data-testid="reopen-account"
+                                      style={{ color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>Reopen</button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        )}
                       </section>
                     );
                   })}
@@ -1304,6 +1406,12 @@ function SettingsPageInner() {
         </div>
       </main>
 
+      <CloseAccountSheet open={closingAccount !== null} accountName={closingAccount?.account.accountName ?? ''}
+        balance={closingAccount && isLiability(closingAccount.account.accountType) ? Number(closingAccount.account.balance) : 0}
+        defaultDate={closingAccount?.source === 'bank' && closingAccount.account.missingFromBankSince ? closingAccount.account.missingFromBankSince : todayLocal}
+        today={todayLocal} busy={closingBusy} error={closingError}
+        onCancel={() => { setClosingAccount(null); setClosingError(null); }} onConfirm={confirmClose} />
+
       {importAccount && (
         <CsvImportModal
           account={importAccount}
@@ -1311,7 +1419,7 @@ function SettingsPageInner() {
           onImported={() => setImportAccount(null)}
           onUndone={() => {
             // Undoing an import changes a card's owed balance — re-read the accounts.
-            fetch(`${API}/bank-accounts`, { credentials: 'include' }).then((r) => r.json()).then(setAccounts).catch(() => {});
+            fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' }).then((r) => r.json()).then(setAccounts).catch(() => {});
           }}
         />
       )}
@@ -1393,7 +1501,7 @@ function SettingsPageInner() {
           onDone={() => {
             setShowResetModal(false);
             /* Reload accounts in case they were deleted */
-            fetch(`${API}/bank-accounts`, { credentials: 'include' })
+            fetch(`${API}/bank-accounts?includeClosed=1`, { credentials: 'include' })
               .then((r) => r.json()).then(setAccounts);
           }}
         />
@@ -1430,6 +1538,15 @@ function AccountVisual({ account, color, compact = false }: { account: BankAccou
         </span>
       )}
     </div>
+  );
+}
+
+/* Mark as closed: a card with a slash — the account stays, it just stops counting. */
+function ClosedIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /><path d="M4 4l16 16" />
+    </svg>
   );
 }
 

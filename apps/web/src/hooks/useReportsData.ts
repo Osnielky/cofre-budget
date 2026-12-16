@@ -29,7 +29,8 @@ const NO_HISTORY: { points: HistoryPoint[] } = { points: [] };
  */
 export function useReportsData(range: ReportRange): ReportsData {
   const projects = useApi<Project[]>('/projects', NO_PROJECTS);
-  const accounts = useApi<BankAccount[]>('/bank-accounts', NO_ACCOUNTS);
+  /* Closed accounts included: their history still belongs in a period's reports. */
+  const accounts = useApi<BankAccount[]>('/bank-accounts?includeClosed=1', NO_ACCOUNTS);
   const history = useApi<{ points: HistoryPoint[] }>('/net-worth-goal/history', NO_HISTORY);
   const rows = useApi<Transaction[]>(`/transactions?from=${range.prevFrom}&to=${range.to}&limit=20000`, NO_TX);
 

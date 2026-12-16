@@ -97,7 +97,7 @@ function placePicker(rect: DOMRect): PickerPos {
 }
 
 interface Category { id: string; name: string; icon: string; color: string; type: string }
-interface BankAccount { id: string; bankName: string; accountName: string; accountType: string; color: string; provider: string; plaidItemId: string | null; last4?: string | null }
+interface BankAccount { id: string; bankName: string; accountName: string; accountType: string; color: string; provider: string; plaidItemId: string | null; last4?: string | null; closedOn?: string | null }
 interface ProjectCategory { id: string; name: string; icon: string; color: string }
 interface Project { id: string; name: string; icon: string; color: string; status: string; type?: string; imageUrl?: string | null; purchaseTxId: string | null; purchasePrice?: number; categories?: ProjectCategory[]; accounts?: { id: string; bankName: string; accountName: string; kind?: 'broker' | 'prop_firm'; status?: 'active' | 'evaluation' | 'funded' | 'failed' | 'closed' }[] }
 interface TransferMatch { id: string; name: string; amount: number; date: string; bankAccount: BankAccount | null }
@@ -430,6 +430,9 @@ export default function TransactionsPage() {
      revalidates. The hint maps are this page's alone. */
   const cachedCategories = useApi<Category[]>('/categories', EMPTY_LIST as Category[]).data;
   const cachedAccounts = useApi<BankAccount[]>('/bank-accounts', EMPTY_LIST as BankAccount[]).data;
+  /* Closed accounts stay out of the forms but belong in the account filter: their history is still here. */
+  const withClosedAccounts = useApi<BankAccount[]>('/bank-accounts?includeClosed=1', EMPTY_LIST as BankAccount[]).data;
+  const closedAccounts = useMemo(() => (Array.isArray(withClosedAccounts) ? withClosedAccounts.filter((a) => a.closedOn) : []), [withClosedAccounts]);
   const cachedProjects = useApi<Project[]>('/projects', EMPTY_LIST as Project[]).data;
   const cachedDebts = useApi<DebtLite[]>('/debts', EMPTY_LIST as DebtLite[]).data;
   useEffect(() => { if (Array.isArray(cachedCategories)) setCategories(cachedCategories); }, [cachedCategories]);
@@ -1110,6 +1113,9 @@ export default function TransactionsPage() {
           <option value="all">{phone ? 'All accounts' : 'Account: All accounts'}</option>
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>{a.bankName} · {a.accountName}</option>
+          ))}
+          {closedAccounts.map((a) => (
+            <option key={a.id} value={a.id}>{a.bankName} · {a.accountName} (closed)</option>
           ))}
         </select>
         <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}

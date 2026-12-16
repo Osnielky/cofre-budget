@@ -25,7 +25,7 @@ export default function RangeBar({ range, accounts, account, onAccount }: {
             ...(account ? { borderColor: 'color-mix(in srgb, var(--color-primary) 45%, transparent)', color: 'var(--color-primary)' } : {}),
           }}>
           <option value="">All accounts</option>
-          {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} · {a.accountName}</option>)}
+          {accounts.map((a) => <option key={a.id} value={a.id}>{a.bankName} · {a.accountName}{a.closedOn ? ' (closed)' : ''}</option>)}
         </select>
       )}
     </div>
