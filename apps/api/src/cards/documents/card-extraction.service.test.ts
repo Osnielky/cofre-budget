@@ -128,6 +128,18 @@ describe('CardExtractionService', () => {
     expect((await ds.getRepository(CardDocument).findOneByOrFail({ id: docId })).attempts).toBe(2);
   });
 
+  it('a free retry still counts toward the hourly cap — one event per model call, zero units', async () => {
+    client.answer = async () => { throw new Error('overloaded'); };
+    await service.start(user, docId);
+    await service.whenSettled(docId);
+    client.answer = async () => FIXTURE;
+    await service.start(user, docId);
+    await service.whenSettled(docId);
+    const since = new Date(Date.now() - 60_000);
+    expect(await conversations.countEventsSince(user.id, 'card_extraction', since)).toBe(2);
+    expect(await conversations.unitsSince(user.id, 'card_extraction', since)).toBe(EXTRACTION_UNITS);
+  });
+
   it('a retry after a model error is not charged again — the owner paid for a read that never happened', async () => {
     client.answer = async () => { throw new Error('overloaded'); };
     await service.start(user, docId);

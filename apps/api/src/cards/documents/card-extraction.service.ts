@@ -77,9 +77,11 @@ export class CardExtractionService {
     if (!claim.affected) return this.documents.toView((await this.docs.findOneBy({ id: row.id })) ?? row);
     /* A read that never happened (the model errored, or the run stalled past the timeout
        on a throttled instance) was still paid for: the retry is on the house. A parse
-       failure is the model's answer and counts again. */
+       failure is the model's answer and counts again. A free retry is still one model call,
+       so it records a zero-unit event: the hourly cap counts events, not units, and a
+       document that times out every run cannot be retried without limit. */
     const unpaidRead = current.extractionStatus === 'failed' && (current.extractionError === 'model_error' || current.extractionError === 'timeout');
-    if (!unpaidRead) await this.usage.recordUsage(user.id, USAGE_KIND, EXTRACTION_UNITS);
+    await this.usage.recordUsage(user.id, USAGE_KIND, unpaidRead ? 0 : EXTRACTION_UNITS);
 
     const run = this.runExtraction(row.id)
       .catch((err) => this.logger.error({ message: 'card extraction crashed', error: String(err?.message ?? err) }))
