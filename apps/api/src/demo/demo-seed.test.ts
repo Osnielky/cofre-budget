@@ -107,4 +107,17 @@ describe('generateDemoData', () => {
     expect(sapphire.terms.rates[0].intro).toBeNull();
     expect(amex.choiceCategory).toBeNull();
   });
+
+  it('includes one closed credit card, paid off at its close date, with no card details or terms', () => {
+    const card = data.accounts.find((a) => a.key === 'cashback')!;
+    expect(card).toMatchObject({ accountType: 'credit', closedOn: '2026-04-15', closedSource: 'manual', liability: true });
+    const rows = data.transactions.filter((t) => t.accountKey === 'cashback');
+    expect(rows.length).toBeGreaterThanOrEqual(25);
+    expect(rows.length).toBeLessThanOrEqual(60);
+    expect(rows.every((t) => t.date <= '2026-04-15')).toBe(true);
+    expect(rows.reduce((s, t) => s + t.amount, 0)).toBeCloseTo(0, 2);
+    expect(card.balance).toBeCloseTo(0, 2);
+    expect(data.cardDetails.some((d) => d.accountKey === 'cashback')).toBe(false);
+    expect(data.cardTerms.some((d) => d.accountKey === 'cashback')).toBe(false);
+  });
 });

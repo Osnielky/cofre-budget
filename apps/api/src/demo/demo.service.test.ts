@@ -71,7 +71,7 @@ describe('DemoService visitors', { timeout: SEED_TIMEOUT }, () => {
     expect(user.emailVerified).toBe(true);
     const rows = await rowsOwnedBy(user.id);
     expect(rows.transactions).toBeGreaterThan(900);
-    expect(rows.accounts).toBe(7);
+    expect(rows.accounts).toBe(8);
     expect(rows.budgets).toBeGreaterThanOrEqual(12 * 10);
     expect(rows.recurring).toBe(5);
     expect(rows.projects).toBe(2);
@@ -83,6 +83,16 @@ describe('DemoService visitors', { timeout: SEED_TIMEOUT }, () => {
     expect(rows.snapshots).toBe(10);
     const fresh = await ds.getRepository(User).findOneByOrFail({ id: user.id });
     expect(fresh.netWorthGoalTargetDate).toBe('2041-01-01');
+  });
+
+  it('writes the closed Cash Back Visa with its close date and nothing dated after it', async () => {
+    const user = await service.startVisitor(NOW);
+    const card = await ds.getRepository(BankAccount).findOneByOrFail({ userId: user.id, accountName: 'Cash Back Visa' });
+    expect(card.closedOn).toBe('2026-04-15');
+    expect(card.closedSource).toBe('manual');
+    const rows = await ds.getRepository(Transaction).findBy({ userId: user.id, bankAccountId: card.id });
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((t) => t.date <= '2026-04-15')).toBe(true);
   });
 
   it('links transfer pairs, recurring rules and project purchases on the written rows', async () => {
