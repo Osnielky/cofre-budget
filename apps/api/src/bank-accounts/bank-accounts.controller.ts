@@ -8,9 +8,10 @@ import { CreateBankAccountDto } from './dto/create-bank-account.dto';
 export class BankAccountsController {
   constructor(private service: BankAccountsService) {}
 
+  /* Closed accounts stay out unless the caller asks (Settings, the Transactions / Reports filters). */
   @Get()
-  list(@Request() req: any) {
-    return this.service.findAllByUser(req.user.id);
+  list(@Request() req: any, @Query('includeClosed') includeClosed?: string) {
+    return this.service.findAllByUser(req.user.id, { includeClosed: includeClosed === '1' || includeClosed === 'true' });
   }
 
   @Post()
@@ -21,6 +22,18 @@ export class BankAccountsController {
   @Patch(':id')
   update(@Param('id') id: string, @Request() req: any, @Body() dto: Partial<CreateBankAccountDto>) {
     return this.service.update(id, req.user.id, dto);
+  }
+
+  /* { closedOn: 'YYYY-MM-DD', source?: 'manual' | 'bank' } closes; { closedOn: null } reopens. */
+  @Patch(':id/closure')
+  setClosure(@Param('id') id: string, @Request() req: any, @Body() body: unknown) {
+    return this.service.setClosure(id, req.user.id, body);
+  }
+
+  @Post(':id/still-open')
+  @HttpCode(200)
+  stillOpen(@Param('id') id: string, @Request() req: any) {
+    return this.service.markStillOpen(id, req.user.id);
   }
 
   @Get(':id/transaction-count')

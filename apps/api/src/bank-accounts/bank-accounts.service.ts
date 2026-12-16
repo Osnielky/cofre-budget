@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Optional, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BankAccount } from './bank-account.entity';
@@ -7,7 +7,8 @@ import { PlaidItem } from '../plaid/plaid-item.entity';
 import { PlaidService } from '../plaid/plaid.service';
 import { CreateBankAccountDto, BANK_ACCOUNT_FIELDS } from './dto/create-bank-account.dto';
 import { pickFields } from '../common/http/pick-fields';
-import { BalanceHistoryService } from './balance-history.service';
+import { BalanceHistoryService, todayKey } from './balance-history.service';
+import { CLOSED_SOURCES, isClosed, validateClosedOn, type ClosedSource } from './closure';
 
 /** Everyone has some cash. New users get this account on their first visit; the
  *  balance stays $0 until they type what they have on hand. */
@@ -36,7 +37,10 @@ export class BankAccountsService {
     return this.txRepo.count({ where: { bankAccountId: id } });
   }
 
-  async findAllByUser(userId: string): Promise<(BankAccount & { txCount: number; plaidStatus: string | null; investmentsStatus: string | null; plaidNewAccounts: boolean })[]> {
+  /** The user's accounts. Closed ones (closure.ts) are left out unless `includeClosed` — the
+   *  safe default: the web computes net worth and fills several pickers from this list, and a
+   *  consumer nobody remembered must not count a closed card. */
+  async findAllByUser(userId: string, opts: { includeClosed?: boolean } = {}): Promise<(BankAccount & { txCount: number; plaidStatus: string | null; investmentsStatus: string | null; plaidNewAccounts: boolean })[]> {
     let accounts = await this.repo.find({ where: { userId }, order: { createdAt: 'ASC' } });
     // First visit, no accounts at all: start them off with a cash account. Only
     // when the list is empty, so a deleted cash account stays deleted as long as
@@ -45,6 +49,7 @@ export class BankAccountsService {
       await this.repo.save(this.repo.create({ ...DEFAULT_CASH_ACCOUNT, userId }));
       accounts = await this.repo.find({ where: { userId }, order: { createdAt: 'ASC' } });
     }
+    if (!opts.includeClosed) accounts = accounts.filter((a) => !isClosed(a));
     const counts = await this.txRepo
       .createQueryBuilder('t')
       .select('t.bankAccountId', 'id')
@@ -69,6 +74,44 @@ export class BankAccountsService {
       /* Plaid reported an account at this bank that the connection does not carry yet. */
       plaidNewAccounts: a.plaidItemId ? newAccountsByPlaidItemId.get(a.plaidItemId) ?? false : false,
     }));
+  }
+
+  private async owned(id: string, userId: string): Promise<BankAccount> {
+    const account = await this.repo.findOneBy({ id, userId });
+    if (!account) throw new NotFoundException();
+    return account;
+  }
+
+  /** Close (a date, default source 'manual'; 'bank' only once the bank stopped listing it)
+   *  or reopen (`closedOn: null`). Closing clears the missing-from-bank stamp. */
+  async setClosure(id: string, userId: string, body: unknown): Promise<BankAccount> {
+    const account = await this.owned(id, userId);
+    const b = (body ?? {}) as { closedOn?: unknown; source?: unknown };
+    if (b.closedOn === null) {
+      account.closedOn = null;
+      account.closedSource = null;
+      account.missingFromBankSince = null;
+      return this.repo.save(account);
+    }
+    const closedOn = validateClosedOn(b.closedOn, todayKey());
+    const source = (b.source ?? 'manual') as ClosedSource;
+    if (!CLOSED_SOURCES.includes(source)) throw new BadRequestException('Unknown close source.');
+    if (source === 'bank' && !account.missingFromBankSince) {
+      throw new BadRequestException('The bank has not stopped listing this account.');
+    }
+    account.closedOn = closedOn;
+    account.closedSource = source;
+    account.missingFromBankSince = null;
+    return this.repo.save(account);
+  }
+
+  /** "Still open": the owner says the vanished account is not closed. Silences the prompt
+   *  until the bank lists the account again (which clears both fields). */
+  async markStillOpen(id: string, userId: string): Promise<BankAccount> {
+    const account = await this.owned(id, userId);
+    account.missingFromBankSince = null;
+    account.missingDismissedAt = new Date();
+    return this.repo.save(account);
   }
 
   countByUser(userId: string): Promise<number> {
