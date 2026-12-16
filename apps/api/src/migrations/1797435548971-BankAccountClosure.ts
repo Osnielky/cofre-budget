@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from "typeorm";
 
-export class BankAccountClosure1797435466441 implements MigrationInterface {
-    name = 'BankAccountClosure1797435466441'
+export class BankAccountClosure1797435548971 implements MigrationInterface {
+    name = 'BankAccountClosure1797435548971'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "bank_accounts" ADD "closedOn" date`);

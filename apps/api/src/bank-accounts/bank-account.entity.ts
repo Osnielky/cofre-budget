@@ -73,7 +73,7 @@ export class BankAccount {
   @Column({ type: 'date', nullable: true })
   missingFromBankSince: string | null;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: Date, nullable: true })
   missingDismissedAt: Date | null;
 
   /* Set when this account is auto-managed by an Asset (value or loan account).

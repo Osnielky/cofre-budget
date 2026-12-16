@@ -22,6 +22,5 @@ import { AccountBalanceSnapshots1796241221693 } from './1796241221693-AccountBal
 import { PlaidItemNewAccounts1797000000000 } from './1797000000000-PlaidItemNewAccounts';
 import { CsvImports1796931601960 } from './1796931601960-CsvImports';
 import { CardDocuments1797366213677 } from './1797366213677-CardDocuments';
-import { BankAccountClosure1797435466441 } from './1797435466441-BankAccountClosure';
+import { BankAccountClosure1797435548971 } from './1797435548971-BankAccountClosure';
 
-export const MIGRATIONS = [Baseline1790610365591, NetWorthSnapshots1790968124309, InvestmentsAsSavings1791301606403, UserLastSeen1791904532417, CreditCardDetails1792090417461, UserIsDemo1792200000000, PageViews1792590514718, SupportTickets1792611889908, VisitorProfile1792783917409, AiConversationDeletedAt1793134342276, TransactionTombstones1793199267680, PlaidItemInvestments1793200230767, InvestmentActivityFields1793296759537, TradingAccounts1793480336419, SubscriptionPastDueSince1793750000000, SubscriptionTrialReminderSentAt1794000000000, PerformanceIndexes1794085672792, AccountBalanceSnapshots1796241221693, CsvImports1796931601960, PlaidItemNewAccounts1797000000000, CardDocuments1797366213677, BankAccountClosure1797435466441];
