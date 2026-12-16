@@ -34,6 +34,19 @@ plus extras: bank accounts, Plaid, CSV import, projects, debts) are not listed.
   "a Citi Custom Cash would earn $140 more a year on your dining" — with the
   same math (`cards/math`) run over catalog terms instead of the owner's.
 
+  **Compact card view, card chart, closed cards shipped 2026-12-16:** the
+  selected card's panel is one header row, one line of key figures, the limit
+  bar, a 12-month spending + balance chart (`GET /cards/:id/activity`), one
+  line of known facts and one "N details missing" line (~435px for a bare card
+  at 1440, was ~720); a card or account can be **marked closed** (⋯ menu on the
+  Cards page, Settings → Bank Accounts) or **reopened** — its history, documents
+  and terms stay, it leaves the deck, utilization, net worth, the Ask Cofre
+  snapshot and every `GET /bank-accounts` reader (closed accounts are excluded
+  unless `?includeClosed=1`); a Plaid account the bank stops listing is stamped
+  on every sync path and after 7 days Cofre asks "Did you close this card?"
+  (Yes, closed / Still open). The demo has a closed Cash Back Visa. Spec:
+  [docs/superpowers/specs/2026-12-16-cards-compact-view-closed-cards-design.md](superpowers/specs/2026-12-16-cards-compact-view-closed-cards-design.md).
+
   Shipped early from phase 3 (2026-10-16): Ask Cofre `get_credit_cards` tool and
   per-account transactions, so it can compare cards on APR, interest cost,
   utilization and spend per card. It still can't compare rewards — that needs the
@@ -383,6 +396,26 @@ engine fix for sells with no purchase in the history.
 - **Plan gating of the stored files on downgrade.** A Pro user who moves to
   Basic keeps the rows but the Pro+ guard hides them; decide whether Basic can
   still open / delete (read-only access is the kinder default).
+
+## Cards compact view & closed cards follow-ups (2026-12-16)
+
+- **Close a checking or savings account from its own page.** Mark as closed /
+  Reopen live on the Cards page (credit + debit) and Settings → Bank Accounts;
+  a savings, investment or loan account can only be closed from Settings.
+  Goals and Projects could offer the same ⋯ menu on their account rows.
+- **Paydown reminder on a closed card.** `stillOweLine` tells the owner the
+  balance stays owed, but nothing nags after that. A dashboard / Ask Cofre
+  nudge when a closed card still carries a balance past its due date.
+- **Daily balance line.** The card chart puts one balance point per month (the
+  last snapshot inside it). Once `account_balance_snapshots` has months of
+  daily coverage, a daily line (or a 30-day zoom) shows statement cycles.
+- **Add details from a closed card.** A closed card hides the "N details
+  missing" line (ruled in the plan ledger: the owner stops maintaining it);
+  Edit details still works. If owners ask for it, show the line greyed instead.
+- **Reopen when the bank lists it again.** `detectMissing` clears the stamp and
+  dismissal when a missing account reappears, but a card the owner marked
+  closed *from the prompt* (`closedSource = 'bank'`) stays closed. Offer
+  "Your bank lists this card again — reopen?" in that case.
 
 ## Ask Cofre advisor follow-ups (2026-11-05)
 

@@ -1,6 +1,6 @@
 # Cards page: compact card view, card chart, closed cards — design
 
-Status: approved 2026-12-16. Builds on `2026-10-15-credit-card-expert-design.md` (the page) and `2026-12-15-card-documents-design.md` (terms block).
+Status: shipped 2026-12-16 (plan docs/superpowers/plans/2026-12-16-cards-compact-view-closed-cards.md). Builds on `2026-10-15-credit-card-expert-design.md` (the page) and `2026-12-15-card-documents-design.md` (terms block).
 
 ## Intent
 
