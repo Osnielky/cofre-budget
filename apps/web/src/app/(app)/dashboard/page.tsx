@@ -281,7 +281,7 @@ export default function DashboardPage() {
 
             {/* Two halves at xl so the last row has no empty cells. */}
             <div className="xl:col-span-2 min-w-0 flex flex-col [&>*]:flex-1">
-              <AccountsPanel accounts={accounts} netWorth={d.netWorth.total} loading={loading} />
+              <AccountsPanel accounts={accounts} transactions={transactions} netWorth={d.netWorth.total} loading={loading} />
             </div>
             <div className="xl:col-span-2 min-w-0 flex flex-col [&>*]:flex-1">
               <RecentTransactionsPanel transactions={transactions} loading={loading} />
