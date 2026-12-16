@@ -82,6 +82,9 @@ describe.skipIf(!hasDb)('database migrations', { timeout: 30_000 }, () => {
     // page_views (dropped above) is recreated by its own migration with the VisitorProfile columns.
     // Columns added by post-baseline migrations likewise.
     await synced.query(`ALTER TABLE "${SYNCED}"."users" DROP COLUMN "lastSeenAt"`);
+    for (const col of ['closedOn', 'closedSource', 'missingFromBankSince', 'missingDismissedAt']) {
+      await synced.query(`ALTER TABLE "${SYNCED}"."bank_accounts" DROP COLUMN "${col}"`);
+    }
     await synced.query(`ALTER TABLE "${SYNCED}"."users" DROP COLUMN "isDemo"`);
     await synced.query(`ALTER TABLE "${SYNCED}"."ai_conversations" DROP COLUMN "deletedAt"`);
     await synced.query(`ALTER TABLE "${SYNCED}"."plaid_items" DROP COLUMN "investmentsStatus"`);

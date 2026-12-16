@@ -59,6 +59,23 @@ export class BankAccount {
   @Column({ nullable: true, length: 4 })
   last4: string;
 
+  /* Closure (see closure.ts). closedOn: the day the owner says the account closed, null = open.
+     closedSource: 'manual' or 'bank' (confirmed after the bank stopped listing it).
+     missingFromBankSince: first sync day the bank's list lacked this Plaid account; null when
+     listed or manual. missingDismissedAt: set by "Still open" — while set the account is not
+     stamped again; both clear when the bank lists the account again. */
+  @Column({ type: 'date', nullable: true })
+  closedOn: string | null;
+
+  @Column({ type: 'varchar', length: 8, nullable: true })
+  closedSource: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  missingFromBankSince: string | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  missingDismissedAt: Date | null;
+
   /* Set when this account is auto-managed by an Asset (value or loan account).
      Such accounts are hidden from the manual Accounts list. */
   @Column({ type: 'uuid', nullable: true })
