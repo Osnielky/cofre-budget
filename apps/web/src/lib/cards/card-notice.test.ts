@@ -11,6 +11,7 @@ const base: CardView = {
   lastPaymentAmount: null, lastPaymentDate: null, isOverdue: null, promoAprEndsOn: null, rewardsBalance: null,
   liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: null, hasBankData: true,
   terms: null, documents: { count: 0, latestKind: null, latestAt: null },
+  closedOn: null, closedSource: null, missingFromBankSince: null,
 };
 
 describe('cardNotice', () => {
@@ -55,5 +56,16 @@ describe('cardNotice', () => {
     expect(n?.kind).toBe('no_terms');
     expect(n?.message).toBe("Upload this card's welcome kit so Cofre knows its rewards and fees.");
     expect(cardNotice({ ...base, terms: kitTerms() }, '2026-12-15', { termsAvailable: true })).toBeNull();
+  });
+
+  it('maybe_closed wins over add_details after 7 missing days', () => {
+    const n = cardNotice({ ...base, aprs: [], missingFromBankSince: '2026-12-02' }, '2026-12-09');
+    expect(n?.kind).toBe('maybe_closed');
+    expect(n?.message).toBe('Your bank stopped listing this card on Dec 2. Did you close it?');
+    expect(cardNotice({ ...base, aprs: [], missingFromBankSince: '2026-12-02' }, '2026-12-05')?.kind).toBe('add_details');
+  });
+  it('a closed card reads its closed label and nothing else', () => {
+    const n = cardNotice({ ...base, aprs: [], plaidItemStatus: 'error', closedOn: '2026-03-04', closedSource: 'bank' }, '2026-12-15');
+    expect(n).toEqual({ kind: 'closed', message: 'Closed Mar 2026 · reported by your bank' });
   });
 });

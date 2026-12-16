@@ -7,6 +7,9 @@ export interface Category {
 export interface BankAccount {
   id: string; bankName: string; accountName: string; accountType: string;
   color: string; balance: number; last4?: string;
+  /** Set when the owner closed the account (GET /bank-accounts?includeClosed=1 returns these). */
+  closedOn?: string | null;
+  provider?: string;
 }
 /** A per-project category ("Tires", "Trade Profits"). Has no `type`. */
 export interface ProjectCategory { id: string; name: string; icon: string; color: string }

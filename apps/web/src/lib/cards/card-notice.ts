@@ -1,8 +1,9 @@
 import type { CardView, RateTerm } from './types';
 import { aprOf } from './utilization';
 import { introRunning, RATE_KIND_LABELS, shortDay } from './terms';
+import { closedLabel, closurePrompt, isClosed } from '@/lib/accounts/closure';
 
-export type CardNotice = { kind: 'reconnect' | 'enable' | 'pending' | 'add_details' | 'promo_ending' | 'no_terms'; message: string };
+export type CardNotice = { kind: 'closed' | 'maybe_closed' | 'reconnect' | 'enable' | 'pending' | 'add_details' | 'promo_ending' | 'no_terms'; message: string };
 
 /* A promo ending inside this window is worth a line on the card. */
 export const PROMO_ENDING_DAYS = 60;
@@ -29,6 +30,12 @@ export function promoEnding(card: CardView, today: string): RateTerm | null {
    is true for a viewer whose plan has card documents (Pro / Elite); Basic never sees
    "upload" prompts — the panel shows the upgrade note instead. */
 export function cardNotice(card: CardView, today: string = todayIso(), opts: { termsAvailable?: boolean } = {}): CardNotice | null {
+  if (isClosed(card)) {
+    return { kind: 'closed', message: closedLabel(card.closedOn!, card.closedSource) };
+  }
+  if (closurePrompt(card, today)) {
+    return { kind: 'maybe_closed', message: `Your bank stopped listing this card on ${shortDay(card.missingFromBankSince!)}. Did you close it?` };
+  }
   if (card.provider === 'plaid' && card.plaidItemStatus === 'error') {
     return { kind: 'reconnect', message: 'This bank needs to be reconnected in Settings.' };
   }

@@ -32,6 +32,10 @@ export interface CardView {
   /* Rates, fees, rewards and benefits from the card's documents; null until one is confirmed. */
   terms: CardTermsView | null;
   documents: CardDocumentsSummary;
+  /* Closure (bank-accounts/closure.ts): a closed card leaves the deck and the totals, keeps its history. */
+  closedOn: string | null;
+  closedSource: 'manual' | 'bank' | null;
+  missingFromBankSince: string | null;
 }
 
 export type CardGoal = 'pay_off_debt' | 'cashback' | 'travel' | 'build_credit';
@@ -59,6 +63,26 @@ export interface DebitView {
   spentThisMonth: number;
   provider: 'manual' | 'plaid';
   plaidItemStatus: string | null;
+  /* Closure (bank-accounts/closure.ts): a closed card leaves the deck and the totals, keeps its history. */
+  closedOn: string | null;
+  closedSource: 'manual' | 'bank' | null;
+  missingFromBankSince: string | null;
+}
+
+/* Months of spending and payments on one card plus its daily balance snapshots — the data
+   behind the chart on /cards. Mirror of apps/api/src/cards/activity.ts — keep in sync. */
+export interface CardMonth { month: string; spent: number; paid: number; count: number }
+export interface CardActivity {
+  accountId: string;
+  /** First day of the oldest month → today. */
+  from: string;
+  to: string;
+  /** Oldest first, one per calendar month, zero-filled. */
+  months: CardMonth[];
+  /** Daily snapshots inside [from, to], ascending; empty when the history has none. */
+  balances: { date: string; balance: number }[];
+  /** Credit cards: for the utilization band on the chart. */
+  creditLimit: number | null;
 }
 
 /* ── Card documents and terms. Mirror of apps/api/src/cards/documents/document-types.ts — keep in sync. ── */

@@ -2,6 +2,7 @@
    pickable list, plus the pure math behind the carousel's 3D tween. */
 import type { CardView, DebitView } from './types';
 import { cardColor } from './card-colors';
+import { isClosed } from '@/lib/accounts/closure';
 
 /* Accent per deck position when the issuer's colour is unknown (theme card accents). */
 export const CARD_ACCENTS = [
@@ -28,6 +29,21 @@ export function buildDeck(cards: CardView[], debit: DebitView[]): DeckEntry[] {
       accent: cardColor(account.bankName, account.accountName) ?? CARD_ACCENTS[deck.length % CARD_ACCENTS.length], account });
   }
   return deck;
+}
+
+/** Open cards feed the carousel; closed ones are listed under it as plain entries. */
+export function splitClosed(cards: CardView[], debit: DebitView[]): { open: { cards: CardView[]; debit: DebitView[] }; closed: DeckEntry[] } {
+  return {
+    open: { cards: cards.filter((c) => !isClosed(c)), debit: debit.filter((d) => !isClosed(d)) },
+    closed: buildDeck(cards.filter((c) => isClosed(c)), debit.filter((d) => isClosed(d))),
+  };
+}
+
+/** What to select once a card leaves the deck: the entry after it, else the one before, else null. */
+export function nextSelectionAfterClose(deck: DeckEntry[], closedId: string): string | null {
+  const i = deck.findIndex((e) => e.id === closedId);
+  if (i < 0) return deck[0]?.id ?? null;
+  return deck[i + 1]?.id ?? deck[i - 1]?.id ?? null;
 }
 
 /** "3 cards · 2 credit · 1 debit", "2 credit cards", "1 debit card", "No cards yet". */

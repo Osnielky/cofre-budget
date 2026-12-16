@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildDeck, deckSubtitle, selectionIndex, slideTween, wrapIndex, CARD_ACCENTS } from './deck';
+import { buildDeck, deckSubtitle, nextSelectionAfterClose, selectionIndex, slideTween, splitClosed, wrapIndex, CARD_ACCENTS } from './deck';
 import type { CardView, DebitView } from './types';
 
 const credit = (over: Partial<CardView>): CardView => ({
@@ -7,11 +7,14 @@ const credit = (over: Partial<CardView>): CardView => ({
   provider: 'plaid', plaidItemId: 'i', plaidItemStatus: 'active', creditLimit: 5000, officialName: null,
   aprs: [], lastStatementBalance: null, lastStatementDate: null, minimumPayment: null, nextPaymentDueDate: null,
   lastPaymentAmount: null, lastPaymentDate: null, isOverdue: null, promoAprEndsOn: null, rewardsBalance: null,
-  liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: null, hasBankData: true, ...over,
+  liabilitiesStatus: 'synced', manualFields: [], liabilitiesSyncedAt: null, hasBankData: true,
+  terms: null, documents: { count: 0, latestKind: null, latestAt: null },
+  closedOn: null, closedSource: null, missingFromBankSince: null, ...over,
 });
 const debit = (over: Partial<DebitView>): DebitView => ({
   accountId: 'd1', bankName: 'Some Bank', accountName: 'Checking', last4: '4821', balance: 1200,
-  spentThisMonth: 300, provider: 'manual', plaidItemStatus: null, ...over,
+  spentThisMonth: 300, provider: 'manual', plaidItemStatus: null,
+  closedOn: null, closedSource: null, missingFromBankSince: null, ...over,
 });
 
 describe('buildDeck', () => {
@@ -93,5 +96,31 @@ describe('slideTween', () => {
     const half = slideTween(0.5);
     expect(half.scale).toBeGreaterThan(slideTween(1).scale);
     expect(half.scale).toBeLessThan(1);
+  });
+});
+
+describe('splitClosed', () => {
+  it('keeps closed cards out of the deck and lists them as entries', () => {
+    const cards = [credit({ accountId: 'c1' }), credit({ accountId: 'c2', closedOn: '2026-03-04', closedSource: 'manual' })];
+    const debit_ = [debit({ accountId: 'd1' }), debit({ accountId: 'd2', closedOn: '2026-05-01', closedSource: 'bank' })];
+    const { open, closed } = splitClosed(cards, debit_);
+    expect(open.cards.map((c) => c.accountId)).toEqual(['c1']);
+    expect(open.debit.map((d) => d.accountId)).toEqual(['d1']);
+    expect(closed.map((e) => [e.kind, e.id])).toEqual([['credit', 'c2'], ['debit', 'd2']]);
+  });
+  it('is empty when nothing is closed', () => {
+    expect(splitClosed([credit({})], [debit({})]).closed).toEqual([]);
+  });
+});
+
+describe('nextSelectionAfterClose', () => {
+  const deck = buildDeck([credit({ accountId: 'c1' }), credit({ accountId: 'c2' }), credit({ accountId: 'c3' })], []);
+  it('picks the next card, then the previous, then null', () => {
+    expect(nextSelectionAfterClose(deck, 'c2')).toBe('c3');
+    expect(nextSelectionAfterClose(deck, 'c3')).toBe('c2');
+    expect(nextSelectionAfterClose(buildDeck([credit({ accountId: 'c1' })], []), 'c1')).toBeNull();
+  });
+  it('keeps the first card when the closed one is not in the deck', () => {
+    expect(nextSelectionAfterClose(deck, 'zzz')).toBe('c1');
   });
 });
