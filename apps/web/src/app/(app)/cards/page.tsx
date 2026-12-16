@@ -16,7 +16,7 @@ import ClosedCardsFold from './components/ClosedCardsFold';
 import CloseAccountSheet from '@/components/accounts/CloseAccountSheet';
 import type { CardView, DebitView } from '@/lib/cards/types';
 import { itemsNeedingFirstSync } from '@/lib/cards/first-sync';
-import { buildDeck, deckSubtitle, nextSelectionAfterClose, selectionIndex, splitClosed, wrapIndex, type DeckEntry } from '@/lib/cards/deck';
+import { buildDeck, deckSubtitle, nextSelectionAfterClose, selectionIndex, splitClosed, wrapIndex, type DeckEntry, resolveDeckPick } from '@/lib/cards/deck';
 import { closurePrompt } from '@/lib/accounts/closure';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3333/api';
@@ -171,17 +171,21 @@ export default function CardsPage() {
 
   /* Picking a card: remember which way the user went so the detail slides the same way.
      Across the loop seam (last → first) the shortest way wins. */
-  const select = useCallback((next: number) => {
+  const choose = useCallback((next: number, source: 'carousel' | 'user') => {
+    const id = resolveDeckPick(deck, next, { index, closedViewed: !!closedSelected, source });
+    if (!id) return; // the carousel echoing its resting index while a closed card is viewed
     const n = deck.length;
-    if (n === 0) return;
     const i = wrapIndex(next, n);
-    if (closedSelected && i === index) return; // the carousel echoing its resting index, not a pick
     if (i !== index) {
       const forward = ((i - index) + n) % n;
       setDirection(forward <= n / 2 ? 1 : -1);
+    } else if (closedSelected) {
+      setDirection(-1); // back from the fold to the card in front
     }
-    setSelectedId(deck[i].id);
+    setSelectedId(id);
   }, [deck, index, closedSelected]);
+  const select = useCallback((next: number) => choose(next, 'carousel'), [choose]);
+  const pick = useCallback((next: number) => choose(next, 'user'), [choose]);
 
   return (
     <div className="contents">
@@ -212,7 +216,7 @@ export default function CardsPage() {
               {/* One column at every width: the deck across the top, the picked card's detail under it, then the summary. */}
               {deck.length > 0 && (
                 <div className="min-w-0">
-                  <CardDeck deck={deck} index={index} onSelect={select} />
+                  <CardDeck deck={deck} index={index} onSelect={select} onPick={pick} />
                 </div>
               )}
               <ClosedCardsFold entries={closed} selectedId={closedSelected?.id ?? null} onView={(id) => { setDirection(1); setSelectedId(id); }} />

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildDeck, deckSubtitle, nextSelectionAfterClose, selectionIndex, slideTween, splitClosed, wrapIndex, CARD_ACCENTS } from './deck';
+import { buildDeck, deckSubtitle, nextSelectionAfterClose, resolveDeckPick, selectionIndex, slideTween, splitClosed, wrapIndex, CARD_ACCENTS } from './deck';
 import type { CardView, DebitView } from './types';
 
 const credit = (over: Partial<CardView>): CardView => ({
@@ -122,5 +122,22 @@ describe('nextSelectionAfterClose', () => {
   });
   it('keeps the first card when the closed one is not in the deck', () => {
     expect(nextSelectionAfterClose(deck, 'zzz')).toBe('c1');
+  });
+});
+
+describe('resolveDeckPick', () => {
+  const deck = buildDeck([credit({ accountId: 'c1' }), credit({ accountId: 'c2' })], []);
+  it('ignores the carousel echoing its resting index while a closed card is viewed', () => {
+    expect(resolveDeckPick(deck, 0, { index: 0, closedViewed: true, source: 'carousel' })).toBeNull();
+  });
+  it('takes a tap on the centre card while a closed card is viewed as a pick', () => {
+    expect(resolveDeckPick(deck, 0, { index: 0, closedViewed: true, source: 'user' })).toBe('c1');
+  });
+  it('takes a carousel move to another card as a pick', () => {
+    expect(resolveDeckPick(deck, 1, { index: 0, closedViewed: true, source: 'carousel' })).toBe('c2');
+    expect(resolveDeckPick(deck, 3, { index: 0, closedViewed: false, source: 'carousel' })).toBe('c2'); // wraps
+  });
+  it('returns null on an empty deck', () => {
+    expect(resolveDeckPick([], 0, { index: 0, closedViewed: false, source: 'user' })).toBeNull();
   });
 });

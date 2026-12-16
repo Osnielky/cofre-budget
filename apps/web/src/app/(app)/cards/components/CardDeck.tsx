@@ -11,7 +11,10 @@ import { slideTween, wrapIndex, type DeckEntry } from '@/lib/cards/deck';
 import { springs, DOT_WIDTH } from '@/lib/motion/tokens';
 import CardArt from './CardArt';
 
-interface Props { deck: DeckEntry[]; index: number; onSelect: (index: number) => void }
+/** `onSelect` is what the carousel reports after a swipe / drag / wheel (every resting index,
+ *  so the page may treat a repeat as an echo); `onPick` is a deliberate tap — the centre card,
+ *  a dot, an arrow, a ←/→ key — and always means "show me this card". */
+interface Props { deck: DeckEntry[]; index: number; onSelect: (index: number) => void; onPick: (index: number) => void }
 
 function Arrow({ dir, onClick, label }: { dir: -1 | 1; onClick: () => void; label: string }) {
   return (
@@ -26,10 +29,10 @@ function Arrow({ dir, onClick, label }: { dir: -1 | 1; onClick: () => void; labe
   );
 }
 
-export default function CardDeck({ deck, index, onSelect }: Props) {
+export default function CardDeck({ deck, index, onSelect, onPick }: Props) {
   const reduce = useReducedMotion();
   const n = deck.length;
-  const step = useCallback((d: -1 | 1) => onSelect(wrapIndex(index + d, n)), [index, n, onSelect]);
+  const step = useCallback((d: -1 | 1) => onPick(wrapIndex(index + d, n)), [index, n, onPick]);
   const keyOf = useCallback((e: DeckEntry) => e.id, []);
 
   return (
@@ -42,7 +45,7 @@ export default function CardDeck({ deck, index, onSelect }: Props) {
         slideClassName="basis-[72%] sm:basis-[360px] px-2 sm:px-3 py-3" tween={slideTween} loop={n > 2}
         className="-mx-4 sm:-mx-6"
         renderItem={(entry, i, active) => (
-          <button type="button" onClick={() => onSelect(i)} aria-current={active ? 'true' : undefined} tabIndex={active ? 0 : -1}
+          <button type="button" onClick={() => onPick(i)} aria-current={active ? 'true' : undefined} tabIndex={active ? 0 : -1}
             aria-label={`${entry.name}${entry.last4 ? ` ending ${entry.last4}` : ''}, ${entry.kind} card`}
             className="block w-full rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">
             <CardArt size="lg" bank={entry.bank} label={entry.name} last4={entry.last4} accent={entry.accent} kind={entry.kind} />
@@ -55,7 +58,7 @@ export default function CardDeck({ deck, index, onSelect }: Props) {
           <div className="flex items-center gap-1.5" role="tablist" aria-label="Cards">
             {deck.map((e, i) => (
               <motion.button key={e.id} type="button" role="tab" aria-selected={i === index} aria-label={e.name}
-                onClick={() => onSelect(i)}
+                onClick={() => onPick(i)}
                 animate={{ width: i === index ? DOT_WIDTH.active : DOT_WIDTH.idle, opacity: i === index ? 1 : 0.5 }}
                 transition={reduce ? { duration: 0 } : springs.snappy}
                 className="h-1.5 rounded-full"

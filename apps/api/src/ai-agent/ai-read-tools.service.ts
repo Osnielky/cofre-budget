@@ -253,15 +253,22 @@ export class AiReadToolsService {
     };
   }
 
+  /** The user's open credit cards — `listForUser` returns closed ones too (the Cards page
+   *  folds them), but a closed card never counts toward utilization and is never recommended. */
+  private async openCards(userId: string) {
+    const cards = await this.creditCards.listForUser(userId);
+    return cards.filter((c) => !isClosed(c));
+  }
+
   async getCreditCards(userId: string): Promise<AiCreditCardsSummary> {
-    const [cards, profile] = await Promise.all([this.creditCards.listForUser(userId), this.creditCards.getProfile(userId)]);
+    const [cards, profile] = await Promise.all([this.openCards(userId), this.creditCards.getProfile(userId)]);
     return summarizeCreditCards(cards, profile);
   }
 
   /* ---- Card terms (the owner's own cards; math in cards/math, never in the model) ---- */
 
   private async cardsWithNames(userId: string): Promise<{ accountId: string; name: string; terms: CardTermsView | null }[]> {
-    const cards = await this.creditCards.listForUser(userId);
+    const cards = await this.openCards(userId);
     return cards.map((c) => ({ accountId: c.accountId, name: c.officialName ?? c.accountName, terms: c.terms ?? null }));
   }
 

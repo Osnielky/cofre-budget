@@ -88,11 +88,11 @@ describe('DemoService visitors', { timeout: SEED_TIMEOUT }, () => {
   it('writes the closed Cash Back Visa with its close date and nothing dated after it', async () => {
     const user = await service.startVisitor(NOW);
     const card = await ds.getRepository(BankAccount).findOneByOrFail({ userId: user.id, accountName: 'Cash Back Visa' });
-    expect(card.closedOn).toBe('2026-04-15');
+    expect(card.closedOn).toBe('2026-02-15');
     expect(card.closedSource).toBe('manual');
     const rows = await ds.getRepository(Transaction).findBy({ userId: user.id, bankAccountId: card.id });
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((t) => t.date <= '2026-04-15')).toBe(true);
+    expect(rows.every((t) => t.date <= '2026-02-15')).toBe(true);
   });
 
   it('links transfer pairs, recurring rules and project purchases on the written rows', async () => {

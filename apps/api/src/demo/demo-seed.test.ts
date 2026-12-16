@@ -14,8 +14,9 @@ describe('generateDemoData', () => {
 
   it('covers the whole year with a realistic volume', () => {
     expect(data.transactions.length).toBeGreaterThanOrEqual(900);
-    expect(data.transactions.every((t) => inYear(t.date))).toBe(true);
-    const months = new Set(data.transactions.map((t) => t.date.slice(0, 7)));
+    const ledger = data.transactions.filter((t) => t.accountKey !== 'cashback'); // the closed card reaches into the previous year
+    expect(ledger.every((t) => inYear(t.date))).toBe(true);
+    const months = new Set(ledger.map((t) => t.date.slice(0, 7)));
     expect(months.size).toBe(12);
   });
 
@@ -110,14 +111,28 @@ describe('generateDemoData', () => {
 
   it('includes one closed credit card, paid off at its close date, with no card details or terms', () => {
     const card = data.accounts.find((a) => a.key === 'cashback')!;
-    expect(card).toMatchObject({ accountType: 'credit', closedOn: '2026-04-15', closedSource: 'manual', liability: true });
+    // closed eight months before the seed date (2026-10-20 → February 15), ten months of spending before that
+    expect(card).toMatchObject({ accountType: 'credit', closedOn: '2026-02-15', closedSource: 'manual', liability: true });
     const rows = data.transactions.filter((t) => t.accountKey === 'cashback');
-    expect(rows.length).toBeGreaterThanOrEqual(25);
-    expect(rows.length).toBeLessThanOrEqual(60);
-    expect(rows.every((t) => t.date <= '2026-04-15')).toBe(true);
+    expect(rows.length).toBeGreaterThanOrEqual(60);
+    expect(rows.length).toBeLessThanOrEqual(75);
+    expect(rows.every((t) => t.date <= '2026-02-15' && t.date >= '2025-05-01')).toBe(true);
+    expect(new Set(rows.map((t) => t.date.slice(0, 7))).size).toBe(10);
     expect(rows.reduce((s, t) => s + t.amount, 0)).toBeCloseTo(0, 2);
     expect(card.balance).toBeCloseTo(0, 2);
     expect(data.cardDetails.some((d) => d.accountKey === 'cashback')).toBe(false);
     expect(data.cardTerms.some((d) => d.accountKey === 'cashback')).toBe(false);
+  });
+
+  it('never closes the demo card in the future, whatever day the sandbox starts', () => {
+    const early = generateDemoData({ year: 2026, today: '2026-01-10' });
+    const card = early.accounts.find((a) => a.key === 'cashback')!;
+    expect(card.closedOn).toBe('2025-05-15');
+    expect(early.transactions.filter((t) => t.accountKey === 'cashback').every((t) => t.date <= '2025-05-15')).toBe(true);
+  });
+
+  it('keeps the ledger sorted by date with the closed card in it', () => {
+    const dates = data.transactions.map((t) => t.date);
+    expect([...dates].sort()).toEqual(dates);
   });
 });

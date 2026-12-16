@@ -83,6 +83,11 @@ function prng(seed: number) {
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
 const daysIn = (y: number, m: number) => new Date(y, m, 0).getDate();
+/** The calendar month `delta` months away from (y, m), crossing year ends. */
+const shiftMonth = (y: number, m: number, delta: number): { y: number; m: number } => {
+  const idx = y * 12 + (m - 1) + delta;
+  return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
+};
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function generateDemoData({ year, today }: DemoOptions): DemoData {
@@ -91,6 +96,13 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
   const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
   const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
   const day = (m: number, lo: number, hi: number) => ymd(year, m, Math.min(daysIn(year, m), int(lo, hi)));
+  const todayM = Number(today.slice(5, 7));
+  /* The closed card: shut eight months before the seed date, after ten months of use — relative
+     to `today`, so a sandbox started in January never shows a card closed on a future date. */
+  const CLOSED_MONTHS_AGO = 8;
+  const CLOSED_CARD_MONTHS = 10;
+  const closedMonth = shiftMonth(year, todayM, -CLOSED_MONTHS_AGO);
+  const closedCardOn = ymd(closedMonth.y, closedMonth.m, 15);
 
   /* ── Accounts ── */
   const accounts: DemoAccount[] = [
@@ -99,7 +111,7 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
     { key: 'amex', bankName: 'American Express', accountName: 'Blue Cash Everyday', accountType: 'credit', openingBalance: 612.4, balance: 0, color: '#2E77BB', last4: '1007', liability: true },
     { key: 'sapphire', bankName: 'Chase', accountName: 'Sapphire Preferred', accountType: 'credit', openingBalance: 1180.2, balance: 0, color: '#1C3F6E', last4: '7731', liability: true },
     /* Closed in April, paid off — shows the Closed cards fold, the greyed Settings row and a closed card's chart. */
-    { key: 'cashback', bankName: 'Capital One', accountName: 'Cash Back Visa', accountType: 'credit', openingBalance: 0, balance: 0, color: '#D03027', last4: '4410', liability: true, closedOn: ymd(year, 4, 15), closedSource: 'manual' },
+    { key: 'cashback', bankName: 'Capital One', accountName: 'Cash Back Visa', accountType: 'credit', openingBalance: 0, balance: 0, color: '#D03027', last4: '4410', liability: true, closedOn: closedCardOn, closedSource: 'manual' },
     { key: 'brokerage', bankName: 'Fidelity', accountName: 'Brokerage', accountType: 'investment', openingBalance: 31250, balance: 0, color: '#4BA8D8', last4: '5560', liability: false },
     { key: 'carloan', bankName: 'Toyota Financial', accountName: 'RAV4 loan', accountType: 'other_liability', openingBalance: 14890, balance: 0, color: '#F5C842', last4: '2210', liability: true },
     { key: 'cash', bankName: 'Cash', accountName: 'My Cash', accountType: 'cash', openingBalance: 260, balance: 0, color: '#4FBF7F', last4: '', liability: false },
@@ -285,6 +297,25 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
   add({ date: ymd(year, 3, 11), name: 'Zelle from Carlos Rivera', merchantName: null, amount: 800, accountKey: 'checking', category: null, debtKey: 'carlos' });
   spend(ymd(year, 8, 5), 'Zelle to Carlos Rivera', 300, 'checking', null, { debtKey: 'carlos' });
 
+  /* ── The closed card: everyday charges for ten months, each month paid in full, ending at the close date ── */
+  for (let k = CLOSED_CARD_MONTHS - 1; k >= 0; k--) {
+    const { y, m } = shiftMonth(closedMonth.y, closedMonth.m, -k);
+    const lastDay = k === 0 ? 15 : daysIn(y, m);
+    let charged = 0;
+    const charge = (d: number, name: string, amount: number, category: string) => {
+      if (d > lastDay) return;
+      add({ date: ymd(y, m, d), name, merchantName: name.toUpperCase(), amount: -amount, accountKey: 'cashback', category });
+      charged += round2(amount);
+    };
+    charge(3, 'Key Food', between(54, 96), 'Groceries');
+    charge(9, 'Shell', between(38, 61), 'Transport');
+    charge(12, 'Chipotle', between(14, 29), 'Food & Dining');
+    charge(18, 'Costco', between(88, 142), 'Groceries');
+    charge(23, 'Starbucks', between(6, 12), 'Coffee');
+    charge(27, 'Target', between(31, 74), 'Shopping');
+    add({ date: ymd(y, m, Math.min(lastDay, 28)), name: 'Payment — thank you', merchantName: null, amount: round2(charged), accountKey: 'cashback', category: 'Credit Card Payment' });
+  }
+
   tx.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   /* ── Balances as of today ── */
@@ -326,7 +357,6 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
   ];
 
   /* ── Credit card details ── */
-  const todayM = Number(today.slice(5, 7));
   const stmtMonth = Math.max(1, todayM - 1);
   const dueM = todayM + 1 > 12 ? 12 : todayM + 1;
   const cardDetails: DemoCardDetail[] = [
@@ -406,24 +436,6 @@ export function generateDemoData({ year, today }: DemoOptions): DemoData {
       },
     },
   ];
-
-  /* ── The closed card: everyday charges January → mid-April, each month paid in full ── */
-  for (let m = 1; m <= 4; m++) {
-    const lastDay = m === 4 ? 15 : daysIn(year, m);
-    let charged = 0;
-    const charge = (d: number, name: string, amount: number, category: string) => {
-      if (d > lastDay) return;
-      add({ date: ymd(year, m, d), name, merchantName: name.toUpperCase(), amount: -amount, accountKey: 'cashback', category });
-      charged += round2(amount);
-    };
-    charge(3, 'Key Food', between(54, 96), 'Groceries');
-    charge(9, 'Shell', between(38, 61), 'Transport');
-    charge(12, 'Chipotle', between(14, 29), 'Food & Dining');
-    charge(18, 'Costco', between(88, 142), 'Groceries');
-    charge(23, 'Starbucks', between(6, 12), 'Coffee');
-    charge(27, 'Target', between(31, 74), 'Shopping');
-    add({ date: ymd(year, m, Math.min(lastDay, 28)), name: 'Payment — thank you', merchantName: null, amount: round2(charged), accountKey: 'cashback', category: 'Credit Card Payment' });
-  }
 
   /* ── Net worth snapshots on the 1st of each month up to today ── */
   const netWorthSnapshots: { date: string; value: number }[] = [];

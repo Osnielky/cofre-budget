@@ -63,6 +63,23 @@ export function wrapIndex(i: number, n: number): number {
 }
 
 /** Where the selected card sits after a reload; the first card when it is gone. */
+/** What a reported deck index means. The Embla carousel reports every resting index through
+ *  `onIndexChange`, so while a closed card is viewed (the carousel parked on the last open card)
+ *  a report of that same index is an echo, not a pick — but a tap on the centre card or its dot
+ *  (`source: 'user'`) at the same index is the owner asking for that card back. Returns the id
+ *  to select, or null when nothing should change. */
+export function resolveDeckPick(
+  deck: DeckEntry[],
+  reported: number,
+  opts: { index: number; closedViewed: boolean; source: 'carousel' | 'user' },
+): string | null {
+  const n = deck.length;
+  if (n === 0) return null;
+  const i = wrapIndex(reported, n);
+  if (opts.source === 'carousel' && opts.closedViewed && i === opts.index) return null;
+  return deck[i].id;
+}
+
 export function selectionIndex(deck: DeckEntry[], selectedId: string | null): number {
   if (!selectedId) return 0;
   const i = deck.findIndex((e) => e.id === selectedId);

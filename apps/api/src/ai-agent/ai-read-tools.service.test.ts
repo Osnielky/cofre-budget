@@ -230,6 +230,19 @@ describe('AiReadToolsService', () => {
     });
   });
 
+  it('get_credit_cards leaves a closed card out of the list and the utilization total', async () => {
+    const service = makeService({
+      listForUser: async () => [
+        { accountId: 'open', accountName: 'Open card', balance: 500, creditLimit: 5000, aprs: [], manualFields: [], closedOn: null, closedSource: null },
+        { accountId: 'gone', accountName: 'Closed card', balance: 900, creditLimit: 1000, aprs: [], manualFields: [], closedOn: '2026-04-15', closedSource: 'manual' },
+      ],
+      getProfile: async () => null,
+    });
+    const out = await service.getCreditCards('u1');
+    expect(out.cards.map((c) => c.name)).toEqual(['Open card']);
+    expect(out.totals).toEqual({ balance: 500, creditLimit: 5000, utilizationPct: 10 });
+  });
+
   describe('card terms tools', () => {
     const cardsWithTerms = () => ({
       listForUser: async () => [
@@ -252,6 +265,14 @@ describe('AiReadToolsService', () => {
       const unknown = await makeService(cardsWithTerms()).getBestCardFor('u1', { merchant: 'nowhere' }, '2026-10-15');
       expect(unknown).toMatchObject({ category: 'other', from: 'default' });
       expect((await makeService(cardsWithTerms()).getBestCardFor('u1', { category: 'groceries' }, '2026-10-15')).ranked[0].rate).toBe(2);
+    });
+
+    it('getBestCardFor never recommends a card the user closed', async () => {
+      const cards = cardsWithTerms();
+      const open = await cards.listForUser();
+      const closedCards = { listForUser: async () => open.map((c) => c.accountId === grey.id ? { ...c, closedOn: '2026-09-01', closedSource: 'manual' } : c) };
+      const out = await makeService(closedCards).getBestCardFor('u1', { category: 'gas' }, '2026-10-15');
+      expect(out.ranked.map((r) => r.accountId)).not.toContain(grey.id);
     });
 
     it('getBestCardFor reports quarterly headroom from this quarter\'s spend on the card', async () => {

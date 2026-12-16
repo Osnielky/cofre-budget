@@ -412,6 +412,23 @@ engine fix for sells with no purchase in the history.
 - **Add details from a closed card.** A closed card hides the "N details
   missing" line (ruled in the plan ledger: the owner stops maintaining it);
   Edit details still works. If owners ask for it, show the line greyed instead.
+- **Review-pass minors (2026-12-16), deferred:** a closed card still draws the
+  limit bar and the chart's 30% line (hide both when closed); `closurePrompt`
+  ignores item health — the spec asks only while the item is healthy (add
+  `plaidItemStatus !== 'error'`); the Settings desktop flagged line prints the
+  raw ISO stamp date (use `shortDay`); `stillOweLine` with a credit balance
+  reads "owe $-50.00" (return null for ≤ 0); the spec-listed `net-worth-goal`
+  closed-skip test is missing (exclusion rests on `findAllByUser`'s default);
+  the transfer-link, `LinkTransferModal` and CSV-import pickers omit closed
+  accounts (reopen first to backfill); Cards / Settings close with raw `fetch`
+  and never `mutate` the SWR `/bank-accounts` key (dashboard stale ≤ 10 s);
+  `setClosure` validates "today" in server UTC while the sheet's `max` is the
+  browser day (a 400 east of UTC early in the morning); a bank whose accounts
+  are all closed has no Sync / Reconnect button in Settings; `lastOpenId` is
+  written during render in `cards/page.tsx`; the projects edit checklist hides
+  a closed followed account so it cannot be unticked; a lone balance snapshot
+  renders a dot, not a line; the "may be closed" prompt never surfaces for
+  debit entries on the Cards page (Settings shows it).
 - **Reopen when the bank lists it again.** `detectMissing` clears the stamp and
   dismissal when a missing account reappears, but a card the owner marked
   closed *from the prompt* (`closedSource = 'bank'`) stays closed. Offer
