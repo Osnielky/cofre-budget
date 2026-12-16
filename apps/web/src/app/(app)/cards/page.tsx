@@ -141,7 +141,8 @@ export default function CardsPage() {
                 <CardDeck deck={deck} index={index} onSelect={select} />
               </div>
               {selected && (
-                <SelectedCardPanel entry={selected} direction={direction} today={today} plan={user?.plan} onEdit={setEditing} onEnable={enable} onCardChanged={replaceCard} />
+                <SelectedCardPanel entry={selected} direction={direction} today={today} plan={user?.plan} onEdit={setEditing} onEnable={enable} onCardChanged={replaceCard}
+                  onClose={() => undefined} onReopen={() => undefined} onStillOpen={() => undefined} onConfirmClosed={() => undefined} />
               )}
               {cards.length > 0 && (
                 <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
@@ -153,10 +154,8 @@ export default function CardsPage() {
           )}
 
           {!loading && cards.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <StrategyPanel cards={cards} today={today} />
-              <ComingSoonPanel title="Utilization trend"
-                body="Your utilization month by month. This needs a history of your card balances, which Cofre will start keeping in an upcoming update." />
               <ComingSoonPanel title="Rewards & opportunities"
                 body="Rewards earned per card and where you could earn more. Plaid doesn’t report rewards — this arrives with Cofre’s card catalog." />
             </div>

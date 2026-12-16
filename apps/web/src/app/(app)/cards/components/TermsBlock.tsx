@@ -28,7 +28,11 @@ const BENEFIT_LABELS: Record<string, string> = {
 };
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-interface Props { card: CardView; plan: 'free' | 'pro' | 'elite' | undefined; today: string; onCardChanged: (card: CardView) => void }
+interface Props {
+  card: CardView; plan: 'free' | 'pro' | 'elite' | undefined; today: string; onCardChanged: (card: CardView) => void;
+  /** Inside the panel's Terms & documents fold: no border or heading of its own. */
+  embedded?: boolean;
+}
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -96,7 +100,7 @@ function DocumentRow({ doc, accountId, onDeleted, onReview, onChanged }: {
   );
 }
 
-export default function TermsBlock({ card, plan, today, onCardChanged }: Props) {
+export default function TermsBlock({ card, plan, today, onCardChanged, embedded = false }: Props) {
   const available = plan === 'pro' || plan === 'elite';
   const docs = useApi<CardDocumentView[]>(available ? `/cards/${card.accountId}/documents` : null, NO_DOCS);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -121,10 +125,10 @@ export default function TermsBlock({ card, plan, today, onCardChanged }: Props) 
   }, [reading]);
 
   return (
-    <section data-testid="card-terms" className="flex flex-col gap-3 pt-3" style={{ borderTop: '1px solid var(--color-border)' }}>
+    <section data-testid="card-terms" className={`flex flex-col gap-3 ${embedded ? '' : 'pt-3'}`} style={embedded ? undefined : { borderTop: '1px solid var(--color-border)' }}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-semibold text-sm">Terms &amp; documents</h3>
+          {!embedded && <h3 className="font-semibold text-sm">Terms &amp; documents</h3>}
           <p className="text-xs" style={MUTED}>
             {terms ? termsAsOfLabel(terms) : available ? 'Cofre does not know this card’s rewards, rates or fees yet.' : 'Rewards, rates, fees and deadlines read from the card’s paperwork.'}
           </p>
