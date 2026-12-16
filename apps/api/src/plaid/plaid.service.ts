@@ -10,7 +10,8 @@ import {
   AccountType,
 } from 'plaid';
 import { PlaidItem } from './plaid-item.entity';
-import { BalanceHistoryService } from '../bank-accounts/balance-history.service';
+import { BalanceHistoryService, todayKey } from '../bank-accounts/balance-history.service';
+import { detectMissing } from './missing-accounts';
 import { parsePlaidCountries } from './plaid-countries';
 import { BankAccount } from '../bank-accounts/bank-account.entity';
 import { Transaction } from '../transactions/transaction.entity';
@@ -71,6 +72,10 @@ export const INSTITUTION_CAPS: Record<string, number> = { pro: 4, elite: 10 };
  *  the sync logs an error, and a person decides (2026-10-28: a Schwab account lost
  *  every month before this guard existed). */
 export const MAX_REMOVALS_PER_SYNC = 10;
+
+/* The fields of a Plaid account object that account rows are built from (shared by
+   /accounts/balance/get and /accounts/get responses). */
+type PlaidAccountLike = { account_id: string; name: string; mask?: string | null; subtype?: string | null; balances: { current?: number | null; iso_currency_code?: string | null } };
 
 @Injectable()
 export class PlaidService {
@@ -325,19 +330,46 @@ export class PlaidService {
     this.holdingsCache.delete(item.id);
   }
 
-  /* Balances of every account Plaid lists on the item. With `adopt`, an account the
-     item does not carry yet (a card opened after linking that the bank added on its
-     own, or one the user just ticked in update mode) gets a row — unless the item has
-     no accounts at all, which means it is still in the exchange's review dialog where
-     the user is deciding merges. Returns the rows it created. */
+  /* Balances of every account Plaid lists on the item, from the live /accounts/balance/get
+     (the Sync button, a reconnect, the add-accounts flow — Plaid bills a live refresh).
+     Returns the rows it created. */
   private async refreshBalances(item: PlaidItem, accessToken: string, opts: { adopt: boolean }): Promise<BankAccount[]> {
     const balanceRes = await timed('plaid', 'accountsBalanceGet', () => this.client.accountsBalanceGet({ access_token: accessToken }));
+    return this.applyAccountList(item, balanceRes.data.accounts, opts);
+  }
+
+  /* The cached account list from /accounts/get — no live refresh, not billed as a Balance
+     call — for the webhook and daily-sweep path, so an account the bank stopped listing is
+     noticed without the owner pressing Sync. Never throws: a sync must not fail because
+     the account list could not be read. */
+  private async refreshAccountList(item: PlaidItem, accessToken: string): Promise<void> {
+    try {
+      const res = await timed('plaid', 'accountsGet', () => this.client.accountsGet({ access_token: accessToken }));
+      await this.applyAccountList(item, res.data.accounts, { adopt: false });
+    } catch (err) {
+      this.logger.warn(`Account list unavailable for item ${item.id}: ${(err as any)?.response?.data?.error_code ?? (err as Error)?.message}`);
+    }
+  }
+
+  /* One step for whatever account list Plaid returned. Writes balances (closed accounts
+     too — closed means "does not count", never "stops syncing"); with `adopt`, an account
+     the item does not carry yet (a card opened after linking that the bank added on its
+     own, or one the user just ticked in update mode) gets a row — unless the item has no
+     accounts at all, which means it is still in the exchange's review dialog where the
+     user is deciding merges. Then stamps open accounts the list no longer names as
+     missing from the bank and clears the stamp (and a "Still open" dismissal) on accounts
+     listed again — see missing-accounts.ts. Returns the rows it created. */
+  private async applyAccountList(
+    item: PlaidItem,
+    plaidAccounts: PlaidAccountLike[],
+    opts: { adopt: boolean },
+  ): Promise<BankAccount[]> {
     const known = await this.accountRepo.find({ where: { plaidItemId: item.id } });
     const byPlaidId = new Map(known.map((a) => [a.plaidAccountId, a]));
     const adopt = opts.adopt && known.length > 0;
     const refreshed: BankAccount[] = [];
     const added: BankAccount[] = [];
-    for (const pa of balanceRes.data.accounts) {
+    for (const pa of plaidAccounts) {
       const account = byPlaidId.get(pa.account_id) ?? await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
       if (account) {
         account.balance = pa.balances.current ?? account.balance;
@@ -351,11 +383,23 @@ export class PlaidService {
         this.logger.log(`Adopted a new ${created.accountType} account on item ${item.id}`);
       }
     }
+    const today = todayKey();
+    const { stamp, clear } = detectMissing(known, new Set(plaidAccounts.map((a) => a.account_id)), today);
+    for (const a of stamp) {
+      a.missingFromBankSince = today;
+      await this.accountRepo.save(a);
+      this.logger.log(`Account ${a.id} missing from the bank list on item ${item.id}`);
+    }
+    for (const a of clear) {
+      a.missingFromBankSince = null;
+      a.missingDismissedAt = null;
+      await this.accountRepo.save(a);
+    }
     await this.balances?.record(refreshed);
     return added;
   }
 
-  private accountFromPlaid(userId: string, item: PlaidItem, pa: { account_id: string; name: string; mask?: string | null; subtype?: string | null; balances: { current?: number | null; iso_currency_code?: string | null } }): BankAccount {
+  private accountFromPlaid(userId: string, item: PlaidItem, pa: PlaidAccountLike): BankAccount {
     return this.accountRepo.create({
       userId,
       bankName: item.institutionName,
@@ -423,16 +467,7 @@ export class PlaidService {
     item.investmentsSyncedThrough = null;
     const accessToken = decryptToken(item.accessToken, this.encKey);
     const counts = await this.runSync(item, accessToken);
-    const balanceRes = await timed('plaid', 'accountsBalanceGet', () => this.client.accountsBalanceGet({ access_token: accessToken }));
-    const refreshed: BankAccount[] = [];
-    for (const pa of balanceRes.data.accounts) {
-      const account = await this.accountRepo.findOneBy({ plaidAccountId: pa.account_id });
-      if (account) {
-        account.balance = pa.balances.current ?? account.balance;
-        refreshed.push(await this.accountRepo.save(account));
-      }
-    }
-    await this.balances?.record(refreshed);
+    await this.refreshBalances(item, accessToken, { adopt: false });
     return counts;
   }
 
@@ -447,6 +482,7 @@ export class PlaidService {
     if (!item) return;
     const accessToken = decryptToken(item.accessToken, this.encKey);
     await this.runSync(item, accessToken);
+    await this.refreshAccountList(item, accessToken);
   }
 
   async markItemStatus(externalItemId: string, status: string, errorCode: string | null): Promise<void> {
