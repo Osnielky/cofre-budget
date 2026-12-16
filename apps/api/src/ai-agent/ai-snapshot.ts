@@ -18,6 +18,9 @@ export interface SnapshotInput {
   /** YYYY-MM the UI's month picker is on, or null when it sent none. */
   focusMonth: string | null;
   accounts: SnapshotAccount[];
+  /** Accounts the user closed (bank-accounts/closure.ts): named so the bot can answer
+   *  "when did I close X", never counted. Optional so older callers keep working. */
+  closedAccounts?: { name: string; closedOn: string }[];
   netWorth: SnapshotNetWorth | null;
   /** Totals for the focused month, or null when nothing could be computed. */
   month: SnapshotMonth | null;
@@ -35,11 +38,16 @@ export function dateKeyOf(d: Date): string {
   return `${monthKeyOf(d)}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Apr 2026" from an ISO day. */
+const monthLabel = (iso: string) => `${MONTHS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+
 const money = (n: number) => `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const whole = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 export function buildSnapshot(input: SnapshotInput): string {
   const { today, focusMonth, accounts, netWorth, month, categories } = input;
+  const closedAccounts = input.closedAccounts ?? [];
   const current = monthKeyOf(today);
   const focus = focusMonth ?? current;
   const lines: string[] = [];
@@ -49,6 +57,9 @@ export function buildSnapshot(input: SnapshotInput): string {
   lines.push(accounts.length
     ? `Accounts: ${accounts.map((a) => `${a.name} (${a.type}) ${money(a.balance)}${OWED_TYPES.has(a.type) ? ' owed' : ''}`).join('; ')}`
     : 'Accounts: none connected yet');
+  if (closedAccounts.length > 0) {
+    lines.push(`Closed: ${closedAccounts.map((a) => `${a.name} (${monthLabel(a.closedOn)})`).join('; ')}`);
+  }
 
   if (netWorth) {
     const projection = netWorth.projectedDate ? `projected to reach it ${netWorth.projectedDate}` : 'no projection yet';

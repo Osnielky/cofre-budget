@@ -36,6 +36,14 @@ describe('buildSnapshot', () => {
     expect(text).toContain('Accounts: Checking (checking) $1,234.56; GREY BOA (credit) $1,645.96 owed; Individual (investment) $37,799.53');
   });
 
+  it('names closed accounts on their own line and keeps them out of the Accounts line', () => {
+    const text = buildSnapshot({ ...base, closedAccounts: [{ name: 'Cash Back Visa', closedOn: '2026-04-15' }] });
+    const lines = text.split('\n');
+    expect(lines[1]).not.toContain('Cash Back Visa');
+    expect(lines[2]).toBe('Closed: Cash Back Visa (Apr 2026)');
+    expect(buildSnapshot(base)).not.toContain('Closed:');
+  });
+
   it('summarises net worth against the goal', () => {
     expect(buildSnapshot(base)).toContain('Net worth: $52,000.00 of the $1,000,000 goal · projected to reach it 2041-03-01');
     expect(buildSnapshot({ ...base, netWorth: { current: 52000, target: 1_000_000, projectedDate: null } }))

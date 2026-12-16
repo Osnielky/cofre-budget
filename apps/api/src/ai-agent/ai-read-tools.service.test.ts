@@ -309,3 +309,24 @@ describe('AiReadToolsService', () => {
     });
   });
 });
+
+describe('getAccounts', () => {
+  it('splits open and closed accounts and asks the account service for both', async () => {
+    const asked: unknown[] = [];
+    const bankAccounts = {
+      findAllByUser: async (_u: string, opts?: unknown) => {
+        asked.push(opts);
+        return [
+          { id: 'a', accountName: 'Checking', accountType: 'checking', balance: '10', closedOn: null, closedSource: null },
+          { id: 'b', accountName: 'Cash Back Visa', accountType: 'credit', balance: '0', closedOn: '2026-04-15', closedSource: 'manual' },
+        ];
+      },
+    };
+    const service = new AiReadToolsService({} as any, {} as any, {} as any, {} as any, {} as any, bankAccounts as any, {} as any, {} as any, {} as any, undefined);
+    const r = await service.getAccounts('u1');
+    expect(asked[0]).toEqual({ includeClosed: true });
+    expect(r.open).toEqual([{ id: 'a', name: 'Checking', type: 'checking', balance: 10 }]);
+    expect(r.closed).toEqual([{ id: 'b', name: 'Cash Back Visa', type: 'credit', closedOn: '2026-04-15', source: 'manual' }]);
+  });
+});
+

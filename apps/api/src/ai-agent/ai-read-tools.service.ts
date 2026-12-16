@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { isClosed } from '../bank-accounts/closure';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Transaction } from '../transactions/transaction.entity';
@@ -184,7 +185,7 @@ export class AiReadToolsService {
     const settle = async <T,>(p: Promise<T>, fallback: T): Promise<T> => p.catch(() => fallback);
 
     const [accounts, categories, goal, budgets, rows] = await Promise.all([
-      settle(this.bankAccounts.findAllByUser(userId), []),
+      settle(this.bankAccounts.findAllByUser(userId, { includeClosed: true }), []),
       settle(this.categories.findAllByUser(userId), []),
       settle(this.netWorthGoal.get(userId).then((g) => ({ current: Number(g.current), target: Number(g.target), projectedDate: g.projectedDate ?? null })), null),
       settle(this.budgets.findWithSpent(userId, month), []),
@@ -202,7 +203,8 @@ export class AiReadToolsService {
     return {
       today,
       focusMonth,
-      accounts: accounts.map((a) => ({ name: a.accountName, type: a.accountType, balance: Number(a.balance) })),
+      accounts: accounts.filter((a) => !isClosed(a)).map((a) => ({ name: a.accountName, type: a.accountType, balance: Number(a.balance) })),
+      closedAccounts: accounts.filter((a) => isClosed(a)).map((a) => ({ name: a.accountName, closedOn: a.closedOn! })),
       netWorth: goal,
       month: rows ? {
         key: month, income: round2(income), spending: round2(spending),
@@ -241,9 +243,14 @@ export class AiReadToolsService {
     return this.netWorthGoal.get(userId);
   }
 
+  /** Open accounts with balances, plus the ones the user closed (with the close date) —
+   *  a closed card still has history but never counts toward utilization or net worth. */
   async getAccounts(userId: string) {
-    const rows = await this.bankAccounts.findAllByUser(userId);
-    return rows.map((a) => ({ id: a.id, name: a.accountName, type: a.accountType, balance: Number(a.balance) }));
+    const rows = await this.bankAccounts.findAllByUser(userId, { includeClosed: true });
+    return {
+      open: rows.filter((a) => !isClosed(a)).map((a) => ({ id: a.id, name: a.accountName, type: a.accountType, balance: Number(a.balance) })),
+      closed: rows.filter((a) => isClosed(a)).map((a) => ({ id: a.id, name: a.accountName, type: a.accountType, closedOn: a.closedOn!, source: a.closedSource ?? null })),
+    };
   }
 
   async getCreditCards(userId: string): Promise<AiCreditCardsSummary> {

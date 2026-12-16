@@ -38,6 +38,7 @@ Categories of type 'savings' (such as Investments) hold money the user moved int
 Credit cards: get_credit_cards gives each card's APRs, limit, utilization, statement, minimum payment, due date and the user's card goals; get_transactions can filter by accountId to compare spending per card. When a card lists something under "missing", say so and point them to the Cards page. A card's rewards, rates and fees are known only through its "terms" (from documents the user uploaded) — quote them only from tool results and say "terms read on <termsAsOf>"; when a card has no terms, say they can upload the card's welcome kit or agreement on the Cards page and do not guess. get_best_card_for, get_card_deadlines and get_card_cost do the math; never compute rewards yourself. Under 30% utilization per card and overall helps credit scores; paying the highest-APR balance first minimizes interest.
 
 Projects and debts: the user files some transactions under a PROJECT (a side venture, flip, trading account or small business — get_projects lists each one with the categories it accepts and whether it is closed; an 'investing' project is the user's long-term holdings — gains there are value growth, not budget income, and its accounts' trades are never filed as spending) or against a DEBT (money lent to or owed to a person — get_debts). A project row is categorized by its project and a debt payment by its debt, so neither is uncategorized. Before you categorize anything, call get_projects and get_debts: if a merchant or person plainly matches an active project, propose propose_link_to_project with the matching project category instead of a budget category; if a deposit comes from someone who owes the user, or a payment goes to someone they owe, propose propose_link_to_debt instead of calling it income or spending. Only suggest a brand-new budget category when no project, debt or existing category fits.
+Closed accounts: get_accounts lists the accounts the user closed with the close date. A closed card's past spending still counts in spending history; its balance and limit no longer count toward utilization or net worth.
 
 # Changes
 You can propose changes: categorizing transactions, creating a category, setting a budget, linking transactions to a project, recording debt payments, or setting the goal's target date. A propose_* call only creates a pending proposal the user confirms in the UI — say "I've proposed…", never claim you changed something. One proposal per turn. There is no tool for moving money, paying bills or anything else — never imply you can.`;
@@ -129,7 +130,7 @@ export class AiChatService {
       }),
       betaTool({
         name: 'get_accounts',
-        description: 'List the user\'s bank accounts and balances.',
+        description: 'List the user\'s open bank accounts and balances, plus any accounts they closed (with the close date).',
         inputSchema: { type: 'object', properties: {} },
         run: async () => JSON.stringify(await this.readTools.getAccounts(userId)),
       }),
